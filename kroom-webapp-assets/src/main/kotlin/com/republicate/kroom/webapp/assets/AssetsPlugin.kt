@@ -15,6 +15,7 @@ import io.ktor.server.routing.*
  * - keys.js - a page's keys, one owner each (`window.kroomKeys`)
  * - markdown.js, markdown.css - the markdown toolbar
  * - i18n.js - `t(en, vars)`, a hand-written script's text translated
+ * - text.css - the parts of a text written by several
  *
  * Usage:
  * ```kotlin
@@ -113,6 +114,15 @@ object KroomAssets {
 
     /** Stylesheet tag for markdown.css, the toolbar's and the pictograms' rules */
     fun markdownStyle(prefix: String = "") = """<link rel="stylesheet" href="${prefix.trimEnd('/')}/css/kroom/markdown.css?v=$VERSION">"""
+
+    /** Stylesheet tag for text.css, the parts of a text written by several (an element of class kroom-text) */
+    fun textStyle(prefix: String = "") = """<link rel="stylesheet" href="${prefix.trimEnd('/')}/css/kroom/text.css?v=$VERSION">"""
+
+    /** Script tag for editor.js, the markdown editor of a text written by several (after api.js and markdown.js) */
+    fun editorScript(prefix: String = "") = """<script src="${prefix.trimEnd('/')}/js/kroom/editor.js?v=$VERSION"></script>"""
+
+    /** Stylesheet tag for editor.css, the editor's bar and preview around a text (an element of class kroom-editor) */
+    fun editorStyle(prefix: String = "") = """<link rel="stylesheet" href="${prefix.trimEnd('/')}/css/kroom/editor.css?v=$VERSION">"""
 
     /** All core scripts in order (domhelper, api, store, sse, keys) */
     fun coreScripts(prefix: String = "") = listOf(

@@ -5,6 +5,11 @@ rootProject.name = "kroom"
 include("kroom-common")
 include("kroom-view")
 include("kroom-server")
+include("kroom-client")
+// a text's region, compiled under the prefix `kroom`, for the browser alone
+
+// Build tooling
+include("kroom-velocity-l10n")
 
 // Webapp framework
 include("kroom-webapp-core")
@@ -19,7 +24,27 @@ include("kroom-webapp-images")
 
 // Rendering
 include("kroom-markdown-core")
+include("kroom-velocity-markdown")
+include("kroom-markdown-editor")
 
+// Authoring
+include("kroom-webapp-authoring")
+
+// Authoring plugins: what a site gains beyond its pages, one artifact each
+for (plugin in listOf("webmaster", "forms", "gallery", "scratchpad")) {
+    include("kroom-plugin-$plugin")
+    project(":kroom-plugin-$plugin").projectDir = file("kroom-webapp-authoring/plugins/$plugin")
+}
+
+// The git-backed content store: every write a commit, the editor's history a git log (JGit stays out of authoring)
+include("kroom-webapp-authoring-git")
+project(":kroom-webapp-authoring-git").projectDir = file("kroom-webapp-authoring/git")
+// The authoring demo, a thing you can click
+include("kroom-webapp-authoring-demo")
+project(":kroom-webapp-authoring-demo").projectDir = file("kroom-webapp-authoring/demo")
+// The site starter: a jar that asks a few questions and writes a site (republicate.com/kroom/create.sh runs it)
+include("kroom-webapp-authoring-starter")
+project(":kroom-webapp-authoring-starter").projectDir = file("kroom-webapp-authoring/starter")
 // Examples
 include("kroom-examples:chifoumi-common")
 project(":kroom-examples:chifoumi-common").projectDir = file("kroom-examples/chifoumi-common")
