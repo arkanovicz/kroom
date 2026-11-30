@@ -1,5 +1,6 @@
 package com.republicate.kroom.server
 
+import com.republicate.kroom.event.Presence
 import io.ktor.sse.*
 import kotlinx.coroutines.channels.Channel
 
@@ -18,14 +19,26 @@ import kotlinx.coroutines.channels.Channel
 open class Actor(
     val connectionId: String,
     val user: User? = null,
-    val name: String = user?.displayName ?: "Anonymous"
-) {
+    override val name: String = user?.displayName ?: "Anonymous"
+) : com.republicate.kroom.event.Actor {
+    /** The user's id; a connection without a user is its own. */
+    override val id: String get() = user?.userId ?: connectionId
+    override val client: String? get() = tab.takeIf { it.isNotEmpty() }
+
+    /** What the client last reported of itself; the user's is composed from its clients'. */
+    var status: Presence = Presence.ONLINE
+    /** A tab, an app: what the client said it is at connect. */
+    var kind: String = "web"
+
     /**
      * SSE channel for this actor's connection.
      * Null when disconnected.
      */
     var channel: Channel<ServerSentEvent>? = null
         internal set
+
+    /** The tab part of the connection id (see [connectionId]): metadata the browser filters on. */
+    val tab: String get() = connectionId.substringAfter('/', "")
 
     /**
      * Whether the actor is currently connected.
@@ -57,24 +70,15 @@ open class Actor(
 
     override fun toString(): String = "Actor($connectionId, user=${user?.userId}, $name)"
 
-    // ========== Backward compatibility ==========
-
-    /**
-     * Legacy compatibility: userId as property.
-     * @deprecated Use user?.userId instead
-     */
-    @Deprecated("Use user?.userId instead", ReplaceWith("user?.userId"))
-    val userId: String?
-        get() = user?.userId
-
-    /**
-     * Legacy compatibility: 'id' as alias for connectionId.
-     * @deprecated Use connectionId instead
-     */
-    @Deprecated("Use connectionId instead", ReplaceWith("connectionId"))
-    val id: String get() = connectionId
-
     companion object {
+        /**
+         * A connection id is the user's id and the tab's, composed here and nowhere else: a tab id
+         * is a routing key the browser chose, never a credential — composed under the authenticated
+         * user it cannot reach another user's slot. No tab id: a fresh id per connection.
+         */
+        fun connectionId(user: User, tabId: String?): String =
+            "${user.userId}/${tabId?.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID()}"
+
         /**
          * Create an Actor with a userId string (backward compatible factory).
          * If userId is non-null, looks up or creates a User.

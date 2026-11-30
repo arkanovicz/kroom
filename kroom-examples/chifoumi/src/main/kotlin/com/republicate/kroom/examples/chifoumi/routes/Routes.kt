@@ -1,10 +1,8 @@
 package com.republicate.kroom.examples.chifoumi.routes
 
-import com.republicate.kroom.examples.chifoumi.game.MatchStats
-import com.republicate.kroom.examples.chifoumi.game.Move
 import com.republicate.kroom.examples.chifoumi.sse.ChifoumiLobby
-import com.republicate.kroom.examples.chifoumi.sse.PlayResult
-import com.republicate.kroom.server.Actor
+import com.republicate.kroom.server.Users
+import com.republicate.kroom.server.room
 import com.republicate.kroom.webapp.core.respondError
 import com.republicate.kroom.webapp.core.respondJson
 import com.republicate.kroom.webapp.core.respondSuccess
@@ -15,40 +13,17 @@ import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.sessions.*
-import io.ktor.server.sse.*
-import kotlinx.coroutines.flow.consumeAsFlow
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * Simple session for anonymous players.
  */
+@kotlinx.serialization.Serializable
 data class PlayerSession(val identifier: String, val playerName: String)
 
 /**
  * Configure all routes for Chifoumi.
  */
 fun Route.chifoumiRoutes() {
-    // SSE endpoint for real-time updates
-    sse("/events") {
-        heartbeat { period = 15.seconds }
-        val session = call.sessions.get<PlayerSession>()
-        if (session == null) {
-            call.respond(HttpStatusCode.Unauthorized, "Not logged in")
-            return@sse
-        }
-
-        val actor = Actor(connectionId = session.identifier, name = session.playerName)
-        val channel = ChifoumiLobby.join(actor)
-
-        try {
-            channel.consumeAsFlow().collect { event ->
-                send(event)
-            }
-        } finally {
-            ChifoumiLobby.leave(actor)
-        }
-    }
-
     // API routes
     route("/api") {
         // Join game (create/get session)
@@ -97,92 +72,8 @@ fun Route.chifoumiRoutes() {
             respondSuccess("Goodbye!")
         }
 
-        // Join matchmaking queue
-        post("/queue/join") {
-            val session = call.sessions.get<PlayerSession>()
-                ?: return@post respondError("Not logged in", HttpStatusCode.Unauthorized)
-
-            val match = ChifoumiLobby.joinQueue(session.playerName)
-            respondJson {
-                set("success", true)
-                if (match != null) {
-                    set("matched", true)
-                    set("match", match.toJson())
-                } else {
-                    set("matched", false)
-                    set("position", ChifoumiLobby.getQueueSize())
-                }
-            }
-        }
-
-        // Leave matchmaking queue
-        post("/queue/leave") {
-            val session = call.sessions.get<PlayerSession>()
-                ?: return@post respondError("Not logged in", HttpStatusCode.Unauthorized)
-
-            ChifoumiLobby.leaveQueue(session.playerName)
-            respondSuccess()
-        }
-
-        // Play a move
-        post("/play") {
-            val session = call.sessions.get<PlayerSession>()
-                ?: return@post respondError("Not logged in", HttpStatusCode.Unauthorized)
-
-            val body = call.receiveText()
-            val moveStr = com.republicate.kson.Json.parse(body)?.asObject()?.getString("move")
-                ?: return@post respondError("Move required")
-
-            val move = Move.fromString(moveStr)
-                ?: return@post respondError("Invalid move: $moveStr")
-
-            when (val result = ChifoumiLobby.playMove(session.playerName, move)) {
-                is PlayResult.NotInMatch -> respondError("Not in a match")
-                is PlayResult.MatchFinished -> respondError("Match already finished")
-                is PlayResult.InvalidMove -> respondError(result.reason)
-                is PlayResult.WaitingForOpponent -> respondJson {
-                    set("success", true)
-                    set("waiting", true)
-                }
-                is PlayResult.RoundComplete -> respondJson {
-                    set("success", true)
-                    set("round", result.round.toJson())
-                }
-                is PlayResult.MatchComplete -> respondJson {
-                    set("success", true)
-                    set("round", result.round.toJson())
-                    set("match", result.match.toJson())
-                    set("finished", true)
-                }
-            }
-        }
-
-        // Get current match status
-        get("/match") {
-            val session = call.sessions.get<PlayerSession>()
-                ?: return@get respondError("Not logged in", HttpStatusCode.Unauthorized)
-
-            val match = ChifoumiLobby.getMatch(session.playerName)
-            if (match != null) {
-                respondJson { set("match", match.toJson()) }
-            } else {
-                respondJson { set("match", null) }
-            }
-        }
-
-        // Get stats
-        get("/stats") {
-            respondJson { set("stats", MatchStats.toJson()) }
-        }
-
-        // Get lobby info
-        get("/lobby") {
-            respondJson {
-                set("online", ChifoumiLobby.getActors().size)
-                set("queue", ChifoumiLobby.getQueueSize())
-                set("matches", ChifoumiLobby.getActiveMatchCount())
-            }
-        }
+        // the lobby, read from its events: the stream, a route per intent, the catalog, the chat's scroll-back
+        room(ChifoumiLobby) { call -> call.sessions.get<PlayerSession>()?.let { Users.getOrCreate(it.identifier, it.playerName) } }
     }
 }
 

@@ -47,18 +47,11 @@ fun Application.configureRouting() {
             }
 
             val room = RoomManager.getOrCreateRoom(roomName)
-            val connectionId = "conn-${System.currentTimeMillis()}"
             val user = Users.getOrCreate(login, login)
-            val actor = Actor(connectionId = connectionId, user = user, name = login)
+            val actor = Actor(connectionId = Actor.connectionId(user, call.tabId), user = user, name = login)
+            logger.info("User '$login' connecting to room '$roomName'")
 
-            // Read Last-Event-ID header for reconnection handling
-            // EventSource sends this automatically on reconnect
-            val lastEventId = call.request.header("Last-Event-ID")
-
-            logger.info("User '$login' connecting to room '$roomName'" +
-                (lastEventId?.let { " (reconnect from event $it)" } ?: ""))
-
-            val channel = room.join(actor, lastEventId)
+            val channel = room.join(actor)
 
             try {
                 // Read events from the channel and send them to the client
@@ -138,7 +131,7 @@ fun Application.configureRouting() {
                     return@post
                 }
 
-                room.sendChat(from, text)
+                room.sendChat(Author(from ?: "anonymous", from ?: "Anonymous"), text)
                 call.respondText("""{"success":true}""", ContentType.Application.Json)
             }
         }

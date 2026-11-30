@@ -1,11 +1,5 @@
 // Chifoumi Arena - Game JS
 
-let playerName = null;
-let match = null;
-let sseConnection = null;
-let myMove = null;
-let waitingForOpponent = false;
-
 const MOVE_EMOJI = {
     rock: '🪨',
     paper: '📄',
@@ -13,235 +7,113 @@ const MOVE_EMOJI = {
     well: '🕳️'
 };
 
-// Initialize on page load
+let state = null;
+let match = null;      // mine, kept once finished (the state drops it)
+let note = null;       // what the opponent last did this round
+let showing = false;   // a round result stays on screen for a while
+
 document.addEventListener('DOMContentLoaded', () => {
-    checkSession();
-    setupMoveButtons();
-    setupPlayAgain();
+    api.getJson('session').then(session => {
+        if (!session.id) return goToLobby();
+        state = initialState(session.id);
+        intents.attach({ room: ROOM, payload, store: { dispatch: render } });
+        const conn = sse(STREAM);
+        FRAMES.forEach(name => conn.onJson(name, data => {
+            state = reduce(state, { event: name, data });
+            react(name, data);
+            render();
+        }));
+        conn.connect();
+    }).catch(() => goToLobby());
 });
 
-// Check session and get match info
-function checkSession() {
-    api.getJson('session').then(session => {
-        if (!session.name) {
-            // Not logged in, redirect to lobby
-            goToLobby();
-            return;
-        }
-        playerName = session.name;
+const me = () => state.me;
+const opponentName = () => match.player1 === me() ? match.name2 : match.name1;
+const ours = (data) => match && data.match?.id === match.id;
 
-        // Get current match
-        return api.getJson('match');
-    }).then(data => {
-        if (!data || !data.match) {
-            // No active match, redirect to lobby
-            goToLobby();
-            return;
-        }
-        match = data.match;
-        updateMatchDisplay();
-        connectSSE();
-    }).catch(err => {
-        console.error('Error:', err);
-        goToLobby();
-    });
+function react(event, data) {
+    const live = myMatch(state, me());
+    if (event === 'state') {
+        if (live) match = live;
+        else if (!match?.finished) return goToLobby();
+    }
+    if (live && match && live.id !== match.id) return window.location.reload();   // played again
+    switch (event) {
+        case 'match':
+            if (ours(data)) match = data.match;   // ended by the room: the opponent left
+            break;
+        case 'play':
+            if (data.player !== me() && match && has(match, data.player)) note = say('opponent-played', { name: opponentName() });
+            break;
+        case 'cancel':
+            if (data.intent !== 'play') break;
+            if (data.user !== me() && match && has(match, data.user)) note = say('took-back', { name: opponentName() });
+            break;
+        case 'round':
+            if (ours(data)) showRound(data);
+            break;
+    }
 }
 
-// Setup move buttons
-function setupMoveButtons() {
-    $$('.move-btn').forEach(btn => {
-        btn.on('click', () => {
-            if (waitingForOpponent) return;
-            const move = btn.data('move');
-            playMove(move);
-        });
-    });
-}
-
-// Setup play again button
-function setupPlayAgain() {
-    $('#play-again-btn').on('click', () => {
-        // Join queue again
-        api.postJson('queue/join', {}).then(result => {
-            if (result.matched) {
-                // New match, reload page
-                window.location.reload();
-            } else {
-                // Waiting for opponent, go to lobby
-                goToLobby();
-            }
-        });
-    });
-}
-
-// Play a move
-function playMove(move) {
-    if (waitingForOpponent) return;
-
-    myMove = move;
-
-    // Disable buttons and show selection
-    $$('.move-btn').forEach(btn => {
-        btn.disable(true);
-        if (btn.data('move') === move) {
-            btn.addClass('selected');
-        }
-    });
-
-    $('#game-message').text('Waiting for opponent...');
-    waitingForOpponent = true;
-
-    api.postJson('play', { move }).then(result => {
-        if (result.waiting) {
-            // Still waiting for opponent
-            return;
-        }
-
-        if (result.round) {
-            // Round complete, will be handled by SSE
-        }
-    }).catch(err => {
-        console.error('Error:', err);
-        resetMoveButtons();
-        $('#game-message').text('Error: ' + err.message);
-    });
-}
-
-// Connect to SSE for real-time updates
-function connectSSE() {
-    sseConnection = sse('/events').connect();
-
-    sseConnection.on('open', () => {
-        console.log('SSE connected');
-    });
-
-    // Opponent is waiting
-    sseConnection.onJson('waiting', (data) => {
-        console.log('Opponent played');
-        if (!waitingForOpponent) {
-            $('#game-message').text(`${data.player} has played. Your turn!`);
-        }
-    });
-
-    // Round complete
-    sseConnection.onJson('round', (round) => {
-        showRoundResult(round);
-    });
-
-    // Match complete
-    sseConnection.onJson('result', (result) => {
-        match = result;
-        showMatchResult();
-    });
-}
-
-// Update match display
-function updateMatchDisplay() {
-    const isPlayer1 = match.player1 === playerName;
-
-    $('#player1-name').text(isPlayer1 ? 'You' : match.player1);
-    $('#player2-name').text(isPlayer1 ? match.player2 : 'You');
-
+function render() {
+    if (!match) return;
+    const first = match.player1 === me();
+    $('#player1-name').text(first ? say('you') : match.name1);
+    $('#player2-name').text(first ? match.name2 : say('you'));
     $('#player1-score').text(match.score1);
     $('#player2-score').text(match.score2);
-
     $('#round-num').text(match.round);
-}
+    $('#target').text(match.target);
+    if (showing) return;
+    if (match.finished) return renderResult();
 
-// Show round result
-function showRoundResult(round) {
-    const isPlayer1 = match.player1 === playerName;
-    const myMoveResult = isPlayer1 ? round.move1 : round.move2;
-    const oppMoveResult = isPlayer1 ? round.move2 : round.move1;
-
-    // Hide move buttons, show result
-    $('#move-buttons').hide();
-    $('#round-result').show();
-
-    // Show moves
-    $('#your-move .emoji').text(MOVE_EMOJI[myMoveResult]);
-    $('#opponent-move .emoji').text(MOVE_EMOJI[oppMoveResult]);
-
-    // Show result indicator
-    const indicator = $('#result-indicator');
-    let resultClass = 'draw';
-    let message = 'Draw!';
-
-    if (round.winner === playerName) {
-        resultClass = 'win';
-        message = 'You win this round!';
-    } else if (round.winner) {
-        resultClass = 'lose';
-        message = 'You lose this round!';
-    }
-
-    indicator.removeClass('win lose draw').addClass(resultClass);
-    indicator.text(round.winner ? '✓' : '=');
-    $('#round-message').text(message);
-
-    // Update scores
-    if (round.result !== 0) {
-        const isP1Win = round.result === 1;
-        const newScore1 = parseInt($('#player1-score').text()) + (isP1Win ? 1 : 0);
-        const newScore2 = parseInt($('#player2-score').text()) + (isP1Win ? 0 : 1);
-        $('#player1-score').text(newScore1);
-        $('#player2-score').text(newScore2);
-    }
-
-    // Auto-advance to next round after delay
-    setTimeout(() => {
-        if (!match.finished) {
-            nextRound();
-        }
-    }, 2000);
-}
-
-// Prepare for next round
-function nextRound() {
-    myMove = null;
-    waitingForOpponent = false;
-
-    // Update round number
-    const roundNum = parseInt($('#round-num').text()) + 1;
-    $('#round-num').text(roundNum);
-
-    // Reset UI
     $('#round-result').hide();
     $('#move-buttons').show();
-    $('#game-message').text('Choose your move!');
-    resetMoveButtons();
+    const waiting = played(state);
+    const myMove = myMatch(state, me())?.[moveKey(match, me())]?.toLowerCase();
+    $$('.move-btn').forEach(btn => btn.disable(waiting).toggleClass('selected', waiting && btn.dataset.move === myMove));
+    if (waiting) $('#take-back').show(); else $('#take-back').hide();
+    $('#game-message').text(waiting ? say('waiting') : note || say('choose'));
 }
 
-// Reset move buttons
-function resetMoveButtons() {
-    $$('.move-btn').forEach(btn => {
-        btn.disable(false);
-        btn.removeClass('selected');
-    });
-    waitingForOpponent = false;
-}
-
-// Show match result
-function showMatchResult() {
+function showRound({ match: current, round }) {
+    match = current;
+    note = null;
+    showing = true;
+    const first = match.player1 === me();
     $('#move-buttons').hide();
-    $('#round-result').hide();
-    $('#match-result').show();
-
-    const won = match.winner === playerName;
-    const resultDiv = $('#match-result');
-
-    if (won) {
-        resultDiv.addClass('winner');
-        $('#match-result-title').text('Victory! 🎉');
-        $('#match-result-message').text(`You defeated ${match.winner === match.player1 ? match.player2 : match.player1}!`);
-    } else {
-        resultDiv.addClass('loser');
-        $('#match-result-title').text('Defeat 😢');
-        $('#match-result-message').text(`${match.winner} wins. Better luck next time!`);
-    }
+    $('#take-back').hide();
+    $('#round-result').show();
+    $('#game-message').text('');
+    $('#your-move .emoji').text(MOVE_EMOJI[first ? round.move1 : round.move2]);
+    $('#opponent-move .emoji').text(MOVE_EMOJI[first ? round.move2 : round.move1]);
+    const outcome = round.winner === me() ? 'win' : round.winner ? 'lose' : 'draw';
+    $('#result-indicator').removeClass('win lose draw').addClass(outcome).text(round.winner ? '✓' : '=');
+    $('#round-message').text(say(`round-${outcome}`));
+    $('#round-verdict').text(verdict(round));
+    setTimeout(() => { showing = false; render(); }, 2000);
 }
 
-// Go back to lobby
+// Why the round went that way, winner's move first
+function verdict(round) {
+    const key = round.result === 0 ? 'draw'
+        : round.result === 1 ? `${round.move1}-${round.move2}` : `${round.move2}-${round.move1}`;
+    return document.querySelector(`#verdicts [data-verdict="${key}"]`)?.textContent || '';
+}
+
+function renderResult() {
+    $('#move-buttons').hide();
+    $('#take-back').hide();
+    $('#round-result').hide();
+    $('#game-message').text('');
+    const won = match.winner === me();
+    $('#match-result').show().removeClass('winner loser').addClass(won ? 'winner' : 'loser');
+    $('#match-result-title').text(won ? `${say('victory')} 🎉` : `${say('defeat')} 😢`);
+    $('#match-result-message').text(won ? say('defeated', { name: opponentName() }) : say('wins', { name: opponentName() }));
+    if (searching(state)) { $('#play-again-btn').hide(); $('#again-searching').show(); }
+    else { $('#play-again-btn').show(); $('#again-searching').hide(); }
+}
+
 function goToLobby() {
     const lang = document.documentElement.lang || 'en';
     window.location.href = `/${lang}/index.html`;

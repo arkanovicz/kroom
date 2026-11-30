@@ -23,7 +23,7 @@ allprojects {
 }
 
 // run, never consumed
-val unpublished = setOf("kroom-examples", "chifoumi")
+val unpublished = setOf("kroom-examples", "chifoumi", "chifoumi-common")
 
 subprojects {
     if (name in unpublished) return@subprojects

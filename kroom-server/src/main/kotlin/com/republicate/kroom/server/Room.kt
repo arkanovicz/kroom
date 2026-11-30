@@ -1,5 +1,15 @@
 package com.republicate.kroom.server
 
+import com.republicate.kroom.event.Audience
+import com.republicate.kroom.event.Client
+import com.republicate.kroom.event.Event
+import com.republicate.kroom.event.Join
+import com.republicate.kroom.event.Leave
+import com.republicate.kroom.event.Presence
+import com.republicate.kroom.event.Reason
+import com.republicate.kroom.event.RoomEvents
+import com.republicate.kroom.event.Stage
+import com.republicate.kroom.event.UserPresence
 import com.republicate.kson.Json
 import io.ktor.sse.*
 import kotlinx.coroutines.*
@@ -8,94 +18,92 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.slf4j.LoggerFactory
-import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * Base Room class for SSE-based real-time communication with generic state.
- *
- * A Room tracks both Users (persistent identities) and Actors (individual connections).
- * A User can have multiple simultaneous connections (Actors) to the same room,
- * for example when opening multiple browser tabs.
- *
- * @param S The type of room state
- * @param id Unique room identifier
- */
-abstract class Room<S : Any>(val id: String) {
-    protected val logger = LoggerFactory.getLogger("kroom.room")
+/** An event with no declaration: what [Room.broadcast] births, what the door rejects by name. */
+class Generic(name: String, json: Json.MutableObject = Json.MutableObject(), audience: Audience = Audience.ROOM) :
+    Event(name, audience, json = json)
 
-    /**
-     * Room state - must be initialized by subclass
-     */
+/**
+ * A room: state, membership (users; actors write, spectators read), one loop, and the events
+ * it speaks. An [Event] is validated ([act]), applied on the loop by the handler its declaration
+ * registered ([on]), and framed to its audience, the emitter among them: the stream carries the
+ * facts, the verdict is the reply. Every frame's id is its position on the room's channel (seq);
+ * a step of the loop numbers and writes everything it produces before it returns, so a snapshot
+ * taken at a position holds exactly the transitions up to it.
+ *
+ * A join is an event too: the room births [Join] at a connect; the joiner gets its `state`
+ * snapshot ([stateToJson]) first, then its own `join` like everyone, the handler's emissions before it.
+ */
+abstract class Room<S : Any>(val id: String, val events: RoomEvents = RoomEvents()) {
+    protected val logger = LoggerFactory.getLogger("kroom.room")
+    // the thread inside a step: what a handler emits is framed at once, nothing a step produces is re-enqueued
+    @Volatile private var loopThread: Thread? = null
+    private val onLoop: Boolean get() = Thread.currentThread() === loopThread
+
     abstract var state: S
 
-    // Users present in this room (userId -> User)
     protected val users = ConcurrentHashMap<String, User>()
-
-    // Actors (individual connections) - keyed by connectionId for event processing
     protected val actors = ConcurrentHashMap<String, Actor>()
-
-    // Spectators (observers) - keyed by connectionId
     protected val spectators = ConcurrentHashMap<String, Spectator>()
 
-    // Event queue for async processing
-    private val eventQueue = Channel<Event>(Channel.UNLIMITED)
-
-    // Message ID counter
-    private val messageId = AtomicLong(1)
-
+    private val queue = Channel<Op>(Channel.UNLIMITED)
+    private val seq = AtomicLong(0)
     private var processingJob: Job? = null
-
-    // Coroutine scope
     protected val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
-    // Participant counts (user-centric, not connection-centric)
     private val _userCount = MutableStateFlow(0)
     val userCount: StateFlow<Int> = _userCount.asStateFlow()
-
     private val _spectatorCount = MutableStateFlow(0)
     val spectatorCount: StateFlow<Int> = _spectatorCount.asStateFlow()
+    val connectionCount: Int get() = actors.size + spectators.size
 
-    // Legacy: actorCount now reflects unique users, not connections
-    @Deprecated("Use userCount instead for unique users, or connectionCount for raw connections")
-    val actorCount: StateFlow<Int> = _userCount
+    // ---- declarations
+
+    private val handlers = HashMap<String, (Actor, Event) -> Reason?>()
+    private val system = setOf("join", "leave")
 
     /**
-     * Total number of active connections (actors + spectators).
+     * One declaration: the class (its factory, for the door; its [events] have it as postable) and its handler (for the loop).
+     * The handler applies the event to the state and answers null, or a [Reason] to reject it;
+     * a thrown [Event.Rejected] is the same, any other exception is `error`, logged. It runs on
+     * the loop: no awaited I/O. What it [emit]s lands before the event's own frame.
      */
-    val connectionCount: Int
-        get() = actors.size + spectators.size
-
-    companion object {
-        const val DEFAULT_HISTORY_BUFFER_SIZE = 50
+    @Suppress("UNCHECKED_CAST")
+    protected fun <E : Event> on(factory: (Json.MutableObject) -> E, handler: (Actor, E) -> Reason?) {
+        val name = factory(Json.MutableObject()).name
+        if (name !in system) events.register(factory)
+        handlers[name] = { actor, event -> handler(actor, event as E) }
     }
 
-    // History buffer for Last-Event-ID replay (only allocated if needsHistory() returns true)
-    private val historyBuffer: ArrayDeque<ServerSentEvent>? by lazy {
-        if (needsHistory()) ArrayDeque(historyBufferSize) else null
+    /** Whether [user] holds [permission] here; the host's call (authoring's roles), everything by default. */
+    protected open fun permits(user: User, permission: String): Boolean = true
+
+    /** Every stage change of every event: the operator's line. */
+    protected open fun trace(event: Event) {
+        if (logger.isDebugEnabled) logger.debug("{} {} {}", id, event.name, event.meta.json)
     }
 
-    /**
-     * Override to enable Last-Event-ID replay on reconnect.
-     * Default is false - games typically don't need history since state is sent on join.
-     * Enable for chat-like rooms where history complements the current state.
-     */
-    protected open fun needsHistory(): Boolean = false
+    /** An event just went on the wire: where a store persists it, off the loop. */
+    protected open fun emitted(event: Event) {}
 
     /**
-     * Buffer size for event history. Only used when needsHistory() returns true.
+     * A frame the whole room gets, numbered, goes into the marking before anyone reads it: where a
+     * [State] reduces. A frame some users get (`to`) is a message, not a transition of the shared
+     * marking: folding it would put in the snapshot what the others never received.
      */
-    protected open val historyBufferSize: Int = DEFAULT_HISTORY_BUFFER_SIZE
+    protected open fun fold(frame: Event) {}
 
-    /**
-     * Event names that should be buffered for Last-Event-ID replay.
-     * Configurable at runtime - add event names to enable replay for specific events.
-     * Example: `historicizableEvents.add("chat")`
-     */
-    protected open val historicizableEvents: MutableSet<String> = mutableSetOf()
+    /** An intent (or a join, a leave) is framed: what its firing produced follows, on the same step. */
+    protected open fun follow(intent: Event) {}
+
+    /** The alphabet as data: what `GET /rooms/{room}/events` serves. */
+    open fun describe(): Json.Object = Json.Object("events" to events.describe())
 
     init {
+        on(::Join) { _, _ -> null }
+        on(::Leave) { _, _ -> null }
         start()
     }
 
@@ -104,407 +112,325 @@ abstract class Room<S : Any>(val id: String) {
             logger.info("Room '$id' started")
             while (isActive) {
                 try {
-                    val event = eventQueue.receive()
-                    processEvent(event)
+                    process(queue.receive())
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     logger.error("Error in room '$id'", e)
                 }
             }
-            logger.info("Room '$id' stopped")
         }
     }
 
-    /**
-     * Stop room and cleanup
-     */
     fun stop() {
+        queue.close()
         processingJob?.cancel()
         scope.cancel()
         actors.values.forEach { it.disconnect() }
         spectators.values.forEach { it.disconnect() }
-        // Clean up user connections to this room
-        users.values.forEach { user ->
-            user.connectionsByRoom.remove(id)
-        }
-        actors.clear()
-        spectators.clear()
-        users.clear()
+        users.values.forEach { it.connectionsByRoom.remove(id) }
+        actors.clear(); spectators.clear(); users.clear()
         logger.info("Room '$id' stopped")
     }
 
+    // ---- the door
+
     /**
-     * Actor joins the room.
-     * @param actor The actor joining
-     * @param lastEventId Optional Last-Event-ID from SSE reconnect header
+     * Validation, stateless (the declared shape and nothing else, the permission, not a spectator),
+     * then the loop. A refusal here or there is answered, never framed: the returned event is
+     * `REJECTED` with its reason. The promise is the event in its final stage.
      */
-    suspend fun join(actor: Actor, lastEventId: String? = null): Channel<ServerSentEvent> {
-        val channel = Channel<ServerSentEvent>(Channel.BUFFERED)
+    fun act(actor: Actor, event: Event): Deferred<Event> {
+        val verdict = CompletableDeferred<Event>()
+        val refused = when {
+            actor is Spectator -> Reason("spectator")
+            event.name in system || handlers[event.name] == null -> Reason("unknown")
+            event.permission?.let { p -> actor.user?.let { u -> permits(u, p) } != true } == true -> Reason("forbidden")
+            else -> null
+        }
+        if (refused == null && event.stage == Stage.BORN) {
+            try {
+                event.accept(actor.user?.userId ?: actor.connectionId, actor.tab)
+            } catch (e: Event.Rejected) {
+                return verdict.also { it.complete(event.reject(e.reason).also(::trace)) }
+            }
+        }
+        if (refused != null) return verdict.also { it.complete(event.reject(refused).also(::trace)) }
+        trace(event)
+        if (!queue.trySend(Op.Act(actor, event, verdict)).isSuccess) verdict.complete(event.reject(Reason("closed")))
+        return verdict
+    }
+
+    /**
+     * The route's entry: a session and a client id, not a connection. The name is looked up in the
+     * [catalog]; the connection id is composed server-side so the client lands under its own user.
+     */
+    suspend fun act(user: User, tab: String?, name: String, json: Json.MutableObject): Event {
+        val connectionId = Actor.connectionId(user, tab)
+        val actor = getActor(connectionId) ?: Actor(connectionId, user)
+        val event = events.of(name, json) ?: return Generic(name, json).reject(Reason("unknown")).also(::trace)
+        return act(actor, event).await()
+    }
+
+    // ---- emissions
+
+    /**
+     * A room-born event, or one the handler made for others. From inside a step (a handler) it is
+     * numbered and framed at once, before the step returns: a snapshot taken later holds it and
+     * never sees its frame. From elsewhere (a bridge, a clock) it is a step of its own, queued.
+     * [to] names the users of a `USERS` audience; none means the emitter. A `BORN` event applies
+     * here: it had no door.
+     */
+    fun emit(event: Event, to: Collection<User> = emptyList()) {
+        if (event.stage == Stage.BORN) event.apply()
+        val userIds = to.map { it.userId }
+        if (onLoop) frame(event, userIds) else queue.trySend(Op.Emit(event, userIds))
+    }
+
+    /** Runs [block] as a step of the loop: what it changes and emits is one instant. */
+    protected fun step(block: () -> Unit) {
+        if (onLoop) block() else queue.trySend(Op.Run(block))
+    }
+
+    fun emit(event: Event, vararg to: User) = emit(event, to.toList())
+
+    /** Convenience: a room-born [Generic] to the room. */
+    fun broadcast(name: String, data: Json.Object) = emit(Generic(name, Json.MutableObject(data)))
+
+    /** Convenience: a room-born [Generic] to one user, every tab of theirs. */
+    fun sendToUser(user: User, name: String, data: Json.Object) = emit(Generic(name, Json.MutableObject(data), Audience.USERS), user)
+
+    fun sendToUser(userId: String, name: String, data: Json.Object) { users[userId]?.let { sendToUser(it, name, data) } }
+
+    // ---- connections
+
+    /**
+     * A connection joins. On the loop like everything else: the newcomer gets `state`, the room
+     * as it is at that position, then every transition after it — its own `join` first, with
+     * what the join handler emits. A stopped room hands back a closed channel: the stream ends,
+     * the browser retries and learns the room is gone.
+     */
+    suspend fun join(actor: Actor): Channel<ServerSentEvent> {
+        val ready = CompletableDeferred<Channel<ServerSentEvent>>()
+        if (!queue.trySend(Op.Join(actor, ready)).isSuccess) return closed()
+        return ready.await()
+    }
+
+    suspend fun joinAsSpectator(spectator: Spectator): Channel<ServerSentEvent> = join(spectator)
+
+    /** A connection leaves; returns once the room has forgotten it. */
+    suspend fun leave(actor: Actor) {
+        val done = CompletableDeferred<Unit>()
+        if (queue.trySend(Op.Leave(actor, done)).isSuccess) done.await()
+    }
+
+    private fun closed() = Channel<ServerSentEvent>(0).also { it.close() }
+
+    /** Per-connection buffer: the loop never waits on a consumer (see [sendSafe]). */
+    protected open val channelCapacity: Int = 64
+
+    /** How long (ms) a user's last connection may be gone before the room says `leave`: a reload, a blip. */
+    protected open val leaveGrace: Long = 1000
+
+    /**
+     * A connection id already present is the same tab back (reconnect, or a duplicated tab): the
+     * newcomer takes the slot, the stale connection is closed and its later [leave] is a no-op.
+     */
+    private fun replace(actor: Actor) {
+        val evicted = if (actor is Spectator) spectators.put(actor.connectionId, actor) else actors.put(actor.connectionId, actor)
+        val crossed = if (actor is Spectator) actors.remove(actor.connectionId) else spectators.remove(actor.connectionId)
+        val stale = (evicted ?: crossed)?.takeIf { it !== actor } ?: return
+        stale.disconnect()
+        stale.user?.removeConnection(id, stale)
+        logger.debug("Connection '${actor.connectionId}' replaced in room '$id'")
+    }
+
+    private fun processJoin(actor: Actor) {
+        val channel = Channel<ServerSentEvent>(channelCapacity)
         actor.channel = channel
-
-        // Register actor by connectionId
-        actors[actor.connectionId] = actor
-
-        // Register user and track this connection
+        replace(actor)
+        val spectator = actor is Spectator
+        if (spectator) _spectatorCount.value = spectators.size
+        var first = true
         actor.user?.let { user ->
-            val isNewUser = !users.containsKey(user.userId)
+            first = !users.containsKey(user.userId)
             users[user.userId] = user
             user.addConnection(id, actor)
-            if (isNewUser) {
-                _userCount.value = users.size
-            }
+            if (first && !spectator) _userCount.value = users.size
         }
+        logger.debug("${if (spectator) "Spectator" else "Actor"} '${actor.name}' joined room '$id' (${users.size} users, ${actors.size} connections, ${spectators.size} spectators)")
 
-        logger.debug("Actor '${actor.name}' joined room '$id' (${users.size} users, ${actors.size} connections)")
-
-        // First complete the join (seat assignment in Table), then send state
-        onActorJoined(actor)
-        sendStateTo(actor)
-
-        // Replay missed events if history is enabled and lastEventId is valid
-        replayIfNeeded(actor, lastEventId)
-
-        return channel
+        // the snapshot at this position, straight on the channel; the join is the transition after it
+        sendSafe(actor, ServerSentEvent(data = stateToJson(actor).toString(), event = "state", id = seq.get().toString()))
+        val join = Join().also { it.user = actor.user?.let(::presence); it.first = first; it.count = users.size }
+        join.meta.from = actor.user?.userId
+        handle(actor, join)
+        // the handler hears every connection, the wire hears a user's first
+        if (first && join.stage == Stage.APPLIED) { emit(join); follow(join) }
     }
 
-    /**
-     * Spectator joins the room.
-     * @param spectator The spectator joining
-     * @param lastEventId Optional Last-Event-ID from SSE reconnect header
-     */
-    suspend fun joinAsSpectator(spectator: Spectator, lastEventId: String? = null): Channel<ServerSentEvent> {
-        val channel = Channel<ServerSentEvent>(Channel.BUFFERED)
-        spectator.channel = channel
-
-        spectators[spectator.connectionId] = spectator
-        _spectatorCount.value = spectators.size
-
-        // Track spectator's user if authenticated
-        spectator.user?.let { user ->
-            users[user.userId] = user
-            user.addConnection(id, spectator)
-        }
-
-        logger.debug("Spectator '${spectator.name}' joined room '$id' (${spectators.size} spectators)")
-
-        // First complete the join, then send state
-        onSpectatorJoined(spectator)
-        sendStateTo(spectator)
-
-        // Replay missed events if history is enabled and lastEventId is valid
-        replayIfNeeded(spectator, lastEventId)
-
-        return channel
+    /** A user as presence sees it now: its status composed from its clients' in this room. */
+    protected fun presence(user: User): UserPresence = UserPresence().also { p ->
+        p.id = user.userId
+        p.name = user.displayName
+        val clients = user.getConnectionsInRoom(id)
+        clients.forEach { c -> p.clients += Client().also { it.id = c.tab; it.kind = c.kind; it.status = c.status } }
+        p.status = clients.minOfOrNull { it.status } ?: Presence.AWAY
     }
 
-    /**
-     * Actor or spectator leaves.
-     */
-    suspend fun leave(actor: Actor) {
+    private fun processLeave(actor: Actor) {
+        // a replaced connection (same tab back) leaves nothing: the newcomer owns the slot
+        if (actors[actor.connectionId] !== actor && spectators[actor.connectionId] !== actor) return
         actor.disconnect()
-
-        // Clean up user connection tracking
-        val userFullyLeft = actor.user?.let { user ->
-            val noMoreConnections = user.removeConnection(id, actor)
-            if (noMoreConnections) {
-                users.remove(user.userId)
-                _userCount.value = users.size
+        val spectator = actor is Spectator
+        if (spectator) { spectators.remove(actor.connectionId); _spectatorCount.value = spectators.size }
+        else actors.remove(actor.connectionId)
+        val user = actor.user
+        val none = user?.removeConnection(id, actor) ?: true
+        logger.debug("${if (spectator) "Spectator" else "Actor"} '${actor.name}' left room '$id' (last=$none)")
+        if (user != null && none && leaveGrace > 0) {
+            // the user's last connection: a reload or a blip is back within the grace, a departure is not
+            scope.launch {
+                delay(leaveGrace)
+                step { if (users.containsKey(user.userId) && !user.isConnectedTo(id)) gone(actor, spectator, true) }
             }
-            noMoreConnections
-        } ?: true  // Anonymous actors always "fully leave"
+        } else gone(actor, spectator, none)
+    }
 
-        if (actor is Spectator) {
-            spectators.remove(actor.connectionId)
-            _spectatorCount.value = spectators.size
-            logger.debug("Spectator '${actor.name}' left room '$id'")
-            onSpectatorLeft(actor)
-        } else {
-            actors.remove(actor.connectionId)
-            logger.debug("Actor '${actor.name}' left room '$id' (userFullyLeft=$userFullyLeft)")
-            onActorLeft(actor, userFullyLeft)
-        }
+    /** The leave itself: the handler hears every connection, the wire hears a user's last. */
+    private fun gone(actor: Actor, spectator: Boolean, last: Boolean) {
+        val user = actor.user
+        if (last && user != null) { users.remove(user.userId); _userCount.value = users.size }
+        val leave = Leave().also { it.user = user?.let(::presence); it.last = last; it.count = users.size }
+        leave.meta.from = user?.userId
+        handle(actor, leave)
+        if (last && leave.stage == Stage.APPLIED) { emit(leave); follow(leave) }
 
-        // Check if room should close
         if (shouldCloseWhenEmpty() && users.isEmpty() && actors.isEmpty()) {
             stop()
             Lobby.remove(id)
         }
     }
 
-    /**
-     * Handle an action from an actor.
-     * Returns the result to broadcast or send.
-     */
-    abstract fun handleAction(actor: Actor, action: Json.Object): ActionResult
+    /** The handler, then the stage it earned. */
+    private fun handle(actor: Actor, event: Event) {
+        val reason = try {
+            handlers[event.name]?.invoke(actor, event)
+        } catch (e: Event.Rejected) {
+            e.reason
+        } catch (e: Exception) {
+            logger.error("'${event.name}' failed in room '$id'", e)
+            Reason("error")
+        }
+        if (reason == null) event.apply() else event.reject(reason)
+        trace(event)
+    }
+
+    // ---- the loop
+
+    /** One step: what it changes and what it frames are one instant, numbered before it returns. */
+    private fun process(op: Op) {
+        loopThread = Thread.currentThread()
+        try {
+            when (op) {
+                is Op.Act -> {
+                    handle(op.actor, op.event)
+                    // the handler's own emissions are already framed: the event's frame lands after them, its firing follows
+                    if (op.event.stage == Stage.APPLIED) { frame(op.event, emptyList()); follow(op.event) }
+                    op.verdict.complete(op.event)
+                }
+                is Op.Emit -> frame(op.event, op.to)
+                is Op.Run -> op.block()
+                is Op.Join -> try { processJoin(op.actor) } finally { op.ready.complete(op.actor.channel ?: closed()) }
+                is Op.Leave -> try { processLeave(op.actor) } finally { op.done.complete(Unit) }
+            }
+        } finally {
+            loopThread = null
+        }
+    }
 
     /**
-     * Convert state to JSON for client.
+     * Numbers the event at the channel's next position, folds it, and writes it: to the users it
+     * names (`to`), else to the room — or, a `USERS` event of the `on()` path, to its emitter. Each
+     * connection gets its user's view: one frame for all, unless a field is selective.
      */
+    private fun frame(event: Event, to: List<String>) {
+        val emitted = event.sequence(seq.incrementAndGet())
+        trace(emitted)
+        val frame = views(emitted)
+        val targets = to.ifEmpty { emitted.to }
+        when {
+            targets.isNotEmpty() -> toUsers(targets, frame)
+            emitted.audience == Audience.USERS -> toUsers(listOfNotNull(emitted.meta.from), frame)
+            else -> { fold(emitted); toAll(frame) }
+        }
+        emitted(emitted)
+    }
+
+    /** The frame a connection gets, serialized once per user (or once, when the event is the same for everyone). */
+    private fun views(event: Event): (Actor) -> ServerSentEvent {
+        fun of(viewer: String?) = ServerSentEvent(data = event.view(viewer).toString(), event = event.name, id = event.meta.seq.toString())
+        if (!event.selective) return of(null).let { all -> { all } }
+        val byUser = HashMap<String?, ServerSentEvent>()
+        return { actor -> actor.user?.userId.let { byUser.getOrPut(it) { of(it) } } }
+    }
+
+    private fun toAll(frame: (Actor) -> ServerSentEvent) {
+        actors.values.forEach { sendSafe(it, frame(it)) }
+        spectators.values.forEach { sendSafe(it, frame(it)) }
+    }
+
+    private fun toUsers(userIds: Collection<String>, frame: (Actor) -> ServerSentEvent) {
+        userIds.forEach { userId -> users[userId]?.getConnectionsInRoom(id)?.forEach { sendSafe(it, frame(it)) } }
+    }
+
+    /**
+     * The loop never waits on a consumer: a full buffer means a tab that stopped draining (frozen
+     * in the background, slow link), and it is dropped — its stream ends, the browser reconnects
+     * and joins again. Nobody else pays.
+     */
+    private fun sendSafe(actor: Actor, sse: ServerSentEvent) {
+        val channel = actor.channel ?: return
+        if (channel.trySend(sse).isFailure) {
+            logger.warn("Dropping '${actor.name}' from room '$id': not draining")
+            actor.disconnect()
+        }
+    }
+
+    // ---- state
+
     abstract fun stateToJson(): Json.Object
 
     /**
-     * Called when actor joins - override to customize.
+     * The snapshot a joining connection gets as its `state` frame. Override when a viewer sees the
+     * room differently (a seat, a hand, its own match): catch-up is this frame's job alone, and an
+     * event only ever means a transition.
      */
-    protected open suspend fun onActorJoined(actor: Actor) {}
+    open fun stateToJson(actor: Actor): Json.Object = stateToJson()
 
-    /**
-     * Called when actor leaves - override to customize.
-     * @param actor The actor that left
-     * @param userFullyLeft True if the user has no more connections to this room
-     */
-    protected open suspend fun onActorLeft(actor: Actor, userFullyLeft: Boolean) {
-        // Default implementation for backward compatibility - subclasses can override
-        @Suppress("DEPRECATION")
-        onActorLeft(actor)
-    }
-
-    /**
-     * @deprecated Override onActorLeft(actor, userFullyLeft) instead
-     */
-    @Deprecated("Override onActorLeft(actor, userFullyLeft) instead")
-    protected open suspend fun onActorLeft(actor: Actor) {}
-
-    /**
-     * Called when spectator joins - override to customize.
-     */
-    protected open suspend fun onSpectatorJoined(spectator: Spectator) {}
-
-    /**
-     * Called when spectator leaves - override to customize.
-     */
-    protected open suspend fun onSpectatorLeft(spectator: Spectator) {}
-
-    /**
-     * Whether room should close when all users leave.
-     */
     protected open fun shouldCloseWhenEmpty(): Boolean = true
 
-    /**
-     * Send current state to an actor.
-     */
-    protected open suspend fun sendStateTo(actor: Actor) {
-        actor.channel?.send(ServerSentEvent(
-            data = stateToJson().toString(),
-            event = "state"
-        ))
-    }
-
-    /**
-     * Replay missed events to an actor if history is enabled.
-     * Called after sendStateTo() - history complements the current state.
-     * If lastEventId is null (fresh connect), replays entire buffer.
-     * If lastEventId is present, replays events after that ID.
-     */
-    private suspend fun replayIfNeeded(actor: Actor, lastEventId: String?) {
-        if (!needsHistory()) return
-
-        val buffer = historyBuffer ?: return
-
-        val eventsToReplay = if (lastEventId == null) {
-            // Fresh connect: replay entire buffer
-            synchronized(buffer) { buffer.toList() }
-        } else {
-            val clientId = lastEventId.toLongOrNull()
-            if (clientId == null) {
-                logger.warn("Invalid Last-Event-ID format: $lastEventId")
-                return
-            }
-
-            val serverId = messageId.get()
-            if (clientId > serverId) {
-                // Server restart detected: client's ID is ahead of ours
-                logger.info("Server restart detected for actor '${actor.name}': client lastEventId=$clientId > server messageId=$serverId")
-                return
-            }
-
-            synchronized(buffer) {
-                buffer.filter { sse ->
-                    val eventId = sse.id?.toLongOrNull() ?: return@filter false
-                    eventId > clientId
-                }
-            }
-        }
-
-        if (eventsToReplay.isNotEmpty()) {
-            logger.debug("Replaying ${eventsToReplay.size} events to '${actor.name}' (lastEventId=${lastEventId ?: "none"})")
-            eventsToReplay.forEach { sse ->
-                sendSafe(actor, sse)
-            }
-        }
-    }
-
-    /**
-     * Broadcast event to all (actors + spectators).
-     */
-    fun broadcast(event: String, data: Json.Object) {
-        eventQueue.trySend(Event.Broadcast(event, data.toString()))
-    }
-
-    /**
-     * Broadcast event to actors only.
-     */
-    fun broadcastToActors(event: String, data: Json.Object) {
-        eventQueue.trySend(Event.BroadcastToActors(event, data.toString()))
-    }
-
-    /**
-     * Broadcast event to spectators only.
-     */
-    fun broadcastToSpectators(event: String, data: Json.Object) {
-        eventQueue.trySend(Event.BroadcastToSpectators(event, data.toString()))
-    }
-
-    /**
-     * Send event to specific actor by connectionId.
-     */
-    fun sendTo(actor: Actor, event: String, data: Json.Object) {
-        eventQueue.trySend(Event.Targeted(actor.connectionId, event, data.toString()))
-    }
-
-    /**
-     * Send event to all connections of a specific user.
-     */
-    fun sendToUser(user: User, event: String, data: Json.Object) {
-        user.getConnectionsInRoom(id).forEach { actor ->
-            eventQueue.trySend(Event.Targeted(actor.connectionId, event, data.toString()))
-        }
-    }
-
-    /**
-     * Send event to a user by userId.
-     */
-    fun sendToUser(userId: String, event: String, data: Json.Object) {
-        users[userId]?.let { sendToUser(it, event, data) }
-    }
-
-    /**
-     * Process queued event.
-     */
-    private suspend fun processEvent(event: Event) {
-        val msgId = messageId.incrementAndGet().toString()
-        when (event) {
-            is Event.Broadcast -> {
-                val sse = ServerSentEvent(data = event.data, event = event.event, id = msgId)
-                bufferIfHistoricizable(event.event, sse)
-                sendToAll(sse)
-            }
-            is Event.BroadcastToActors -> {
-                val sse = ServerSentEvent(data = event.data, event = event.event, id = msgId)
-                bufferIfHistoricizable(event.event, sse)
-                sendToActors(sse)
-            }
-            is Event.BroadcastToSpectators -> {
-                val sse = ServerSentEvent(data = event.data, event = event.event, id = msgId)
-                bufferIfHistoricizable(event.event, sse)
-                sendToSpectators(sse)
-            }
-            is Event.Targeted -> {
-                val sse = ServerSentEvent(data = event.data, event = event.event, id = msgId)
-                sendToActor(event.actorId, sse)
-            }
-        }
-    }
-
-    /**
-     * Buffer event for Last-Event-ID replay if event name is in historicizableEvents.
-     */
-    private fun bufferIfHistoricizable(eventName: String, sse: ServerSentEvent) {
-        if (eventName !in historicizableEvents) return
-        historyBuffer?.let { buffer ->
-            synchronized(buffer) {
-                buffer.addLast(sse)
-                while (buffer.size > historyBufferSize) {
-                    buffer.removeFirst()
-                }
-            }
-        }
-    }
-
-    private suspend fun sendToAll(sse: ServerSentEvent) {
-        actors.values.forEach { sendSafe(it, sse) }
-        spectators.values.forEach { sendSafe(it, sse) }
-    }
-
-    private suspend fun sendToActors(sse: ServerSentEvent) {
-        actors.values.forEach { sendSafe(it, sse) }
-    }
-
-    private suspend fun sendToSpectators(sse: ServerSentEvent) {
-        spectators.values.forEach { sendSafe(it, sse) }
-    }
-
-    private suspend fun sendToActor(actorId: String, sse: ServerSentEvent) {
-        actors[actorId]?.let { sendSafe(it, sse) }
-            ?: spectators[actorId]?.let { sendSafe(it, sse) }
-    }
-
-    private suspend fun sendSafe(actor: Actor, sse: ServerSentEvent) {
-        try {
-            actor.channel?.send(sse)
-        } catch (e: Exception) {
-            logger.warn("Failed to send to ${actor.name}", e)
-        }
-    }
-
-    /**
-     * Get list of all actors (connections).
-     */
     fun getActors(): List<Actor> = actors.values.toList()
-
-    /**
-     * Get list of all users (unique identities).
-     */
     fun getUsers(): List<User> = users.values.toList()
-
-    /**
-     * Get list of spectators.
-     */
     fun getSpectators(): List<Spectator> = spectators.values.toList()
-
-    /**
-     * Get an actor by connectionId.
-     */
     fun getActor(connectionId: String): Actor? = actors[connectionId] ?: spectators[connectionId]
-
-    /**
-     * Get a user by userId.
-     */
     fun getUser(userId: String): User? = users[userId]
 
-    /**
-     * Room info for lobby.
-     */
+    /** Room info for lobby. */
     open fun toJson(): Json.Object = Json.Object(
         "id" to id,
         "userCount" to users.size,
         "connectionCount" to actors.size,
         "spectatorCount" to spectators.size,
         "users" to Json.Array(users.values.map { Json.Object("userId" to it.userId, "name" to it.displayName) }),
-        // Legacy field for backward compatibility
-        "actorCount" to users.size,
-        "actors" to Json.Array(actors.values.map { Json.Object("id" to it.connectionId, "userId" to it.user?.userId, "name" to it.name) })
+        "events" to events.describe()
     )
 
-    // Event types for queue
-    sealed class Event {
-        data class Broadcast(val event: String, val data: String) : Event()
-        data class BroadcastToActors(val event: String, val data: String) : Event()
-        data class BroadcastToSpectators(val event: String, val data: String) : Event()
-        data class Targeted(val actorId: String, val event: String, val data: String) : Event()
+    private sealed class Op {
+        class Act(val actor: Actor, val event: Event, val verdict: CompletableDeferred<Event>) : Op()
+        class Emit(val event: Event, val to: List<String>) : Op()
+        class Run(val block: () -> Unit) : Op()
+        class Join(val actor: Actor, val ready: CompletableDeferred<Channel<ServerSentEvent>>) : Op()
+        class Leave(val actor: Actor, val done: CompletableDeferred<Unit>) : Op()
     }
-}
-
-/**
- * Result of handling an action.
- */
-sealed class ActionResult {
-    /** Action succeeded, optionally broadcast an event */
-    data class Success(
-        val event: String? = null,
-        val data: Json.Object? = null
-    ) : ActionResult()
-
-    /** Action failed with error message */
-    data class Error(val message: String) : ActionResult()
 }

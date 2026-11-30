@@ -1,108 +1,51 @@
 package com.republicate.kroom.server
 
+import com.republicate.kroom.event.Chat
+import com.republicate.kroom.event.ChatLogic
+import com.republicate.kroom.event.ChatState
+import com.republicate.kroom.event.Event
+import com.republicate.kroom.event.Logic
+import com.republicate.kroom.event.Stage
 import com.republicate.kson.Json
-import java.time.Instant
-import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /**
- * Simple chat room state
+ * A chat room: a `chat` event is numbered, framed, folded into the RAM tail, then persisted in the
+ * background by [history] ([MemoryChatHistory] by default); its seq continues the tail's (the
+ * logic numbers from the State, loaded from the store). A join gets the tail in its `state`;
+ * older messages come from [before].
  */
-data class ChatState(
-    val history: MutableList<ChatMessage> = mutableListOf(),
-    val maxHistory: Int = 50
-)
+open class ChatRoom<S : ChatState>(id: String, private val history: ChatHistory, state: S, logic: Logic<S>) : LogicRoom<S>(id, state, logic) {
 
-/**
- * Chat message
- */
-data class ChatMessage(
-    val seq: Long,
-    val from: String?,
-    val text: String,
-    val timestamp: String
-) {
-    fun toJson(): Json.Object = Json.Object(
-        "seq" to seq,
-        "from" to from,
-        "text" to text,
-        "timestamp" to timestamp
-    )
-}
-
-/**
- * A simple chat room implementation for demonstration and testing.
- *
- * Uses Last-Event-ID replay for chat messages.
- * State also includes recent history for long disconnects.
- * Clients should deduplicate by message seq to handle overlap.
- */
-class ChatRoom(id: String) : Room<ChatState>(id) {
-    override var state = ChatState()
-    private val messageSeq = AtomicLong(1)
+    // one writer, in seq order: the store sees the messages as the room numbered them
+    private val writer = Channel<Chat>(Channel.UNLIMITED)
 
     init {
-        historicizableEvents.add("chat")
+        // the tail comes from the store: once, before the first join
+        runBlocking { history.tail(state.max) }.forEach { state.history += it.toChat() }
+        scope.launch { for (chat in writer) { history.append(chat.toMessage()); trace(chat.persist()) } }
     }
 
-    override fun needsHistory() = true
-
-    override fun handleAction(actor: Actor, action: Json.Object): ActionResult {
-        return when (action.getString("type")) {
-            "chat" -> {
-                val text = action.getString("text") ?: return ActionResult.Error("Missing text")
-                sendChat(actor.name, text)
-                ActionResult.Success()
-            }
-            else -> ActionResult.Error("Unknown action type: ${action.getString("type")}")
-        }
+    /** Say something from elsewhere than a door (a bridge, a route): the same life, under the author's id. */
+    suspend fun sendChat(author: Author, text: String): ChatMessage {
+        val chat = act(Actor(author.id, null, author.name), Chat(Json.MutableObject("text" to text))).await()
+        // the store may already have moved it on to PERSISTED: the verdict is "not rejected"
+        if (chat.stage == Stage.REJECTED) throw Event.Rejected(com.republicate.kroom.event.Reason(chat.meta.reason ?: "rejected", chat.meta.args ?: Json.Object()))
+        return (chat as Chat).toMessage()
     }
 
-    override fun stateToJson(): Json.Object = Json.Object(
-        "id" to id,
-        "history" to Json.Array(state.history.map { it.toJson() }),
-        "users" to Json.Array(users.values.map { Json.Object("userId" to it.userId, "name" to it.displayName) }),
-        // Legacy field for backward compatibility
-        "actors" to Json.Array(actors.values.map { Json.Object("id" to it.connectionId, "name" to it.name) })
-    )
-
-    /**
-     * Send a chat message to the room
-     */
-    fun sendChat(from: String?, text: String) {
-        val msg = ChatMessage(
-            seq = messageSeq.incrementAndGet(),
-            from = from,
-            text = text,
-            timestamp = Instant.now().toString()
-        )
-
-        synchronized(state.history) {
-            state.history.add(msg)
-            if (state.history.size > state.maxHistory) {
-                state.history.removeAt(0)
-            }
-        }
-
-        broadcast("chat", msg.toJson())
+    override fun emitted(event: Event) {
+        if (event is Chat && event.stage == Stage.APPLIED) writer.trySend(event)
     }
 
-    override suspend fun onActorJoined(actor: Actor) {
-        // Broadcast updated user list
-        broadcast("users", Json.Object(
-            "users" to Json.Array(users.values.map { Json.Object("userId" to it.userId, "name" to it.displayName) }),
-            // Legacy field
-            "actors" to Json.Array(actors.values.map { Json.Object("id" to it.connectionId, "name" to it.name) })
-        ))
-    }
-
-    override suspend fun onActorLeft(actor: Actor, userFullyLeft: Boolean) {
-        // Only broadcast if user fully left (not just closing one of multiple tabs)
-        if (userFullyLeft) {
-            broadcast("users", Json.Object(
-                "users" to Json.Array(users.values.map { Json.Object("userId" to it.userId, "name" to it.displayName) }),
-                // Legacy field
-                "actors" to Json.Array(actors.values.map { Json.Object("id" to it.connectionId, "name" to it.name) })
-            ))
-        }
-    }
+    /** Scroll-back: up to [n] messages older than [seq], oldest first. */
+    suspend fun before(seq: Long, n: Int = 50): List<ChatMessage> = history.before(seq, n)
 }
+
+/** A chat room and nothing more. */
+fun ChatRoom(id: String, history: ChatHistory = MemoryChatHistory()): ChatRoom<ChatState> = ChatRoom(id, history, ChatState(), ChatLogic())
+
+fun Chat.toMessage() = ChatMessage(seq!!, Author(author!!.getString("id")!!, author!!.getString("name")!!, author!!.getString("avatar")), text, timestamp!!)
+fun ChatMessage.toChat() = Chat(Json.MutableObject(toJson()))

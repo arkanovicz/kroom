@@ -1,5 +1,7 @@
 package com.republicate.kroom.server
 
+import com.republicate.kroom.event.ChatState
+
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
 
@@ -9,12 +11,12 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object RoomManager {
     private val logger = LoggerFactory.getLogger("kroom.manager")
-    private val rooms = ConcurrentHashMap<String, ChatRoom>()
+    private val rooms = ConcurrentHashMap<String, ChatRoom<ChatState>>()
 
     /**
      * Get or create a chat room
      */
-    fun getOrCreateRoom(name: String): ChatRoom {
+    fun getOrCreateRoom(name: String): ChatRoom<ChatState> {
         return rooms.computeIfAbsent(name) {
             logger.info("Creating room '$name'")
             ChatRoom(name)
@@ -24,7 +26,7 @@ object RoomManager {
     /**
      * Get a room if it exists
      */
-    fun getRoom(name: String): ChatRoom? = rooms[name]
+    fun getRoom(name: String): ChatRoom<ChatState>? = rooms[name]
 
     /**
      * Remove a room
@@ -46,7 +48,7 @@ object RoomManager {
      */
     fun getRoomInfo(name: String): RoomInfo? {
         return rooms[name]?.let { room ->
-            RoomInfo(name, room.actorCount.value, room.getActors().map { it.name })
+            RoomInfo(name, room.userCount.value, room.getActors().map { it.name })
         }
     }
 
@@ -55,7 +57,7 @@ object RoomManager {
      */
     fun getAllRoomInfo(): List<RoomInfo> {
         return rooms.map { (name, room) ->
-            RoomInfo(name, room.actorCount.value, room.getActors().map { it.name })
+            RoomInfo(name, room.userCount.value, room.getActors().map { it.name })
         }
     }
 

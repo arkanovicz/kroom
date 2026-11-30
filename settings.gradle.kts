@@ -21,6 +21,8 @@ include("kroom-webapp-images")
 include("kroom-markdown-core")
 
 // Examples
+include("kroom-examples:chifoumi-common")
+project(":kroom-examples:chifoumi-common").projectDir = file("kroom-examples/chifoumi-common")
 include("kroom-examples:chifoumi")
 project(":kroom-examples:chifoumi").projectDir = file("kroom-examples/chifoumi")
 
