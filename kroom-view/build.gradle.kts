@@ -111,6 +111,11 @@ kotlin {
             }
         }
 
+        // by name: the accessor only exists once the host test is declared above
+        getByName("androidHostTest").dependencies {
+            runtimeOnly(libs.velocity.engine.scripting)   // its templates are interpreted
+        }
+
         val jsMain by getting
         val wasmJsMain by getting
 

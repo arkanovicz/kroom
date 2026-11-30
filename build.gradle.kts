@@ -14,16 +14,17 @@ plugins {
 allprojects {
 
     group = "com.republicate.kroom"
-    version = "0.27-SNAPSHOT"
+    version = "0.27-kmp-velocity-SNAPSHOT"
 
     repositories {
         google()
         mavenCentral()
+        mavenLocal() // last: only the locally-published velocity BETA falls through here
     }
 }
 
 // run, never consumed
-val unpublished = setOf("kroom-examples", "chifoumi", "chifoumi-common")
+val unpublished = setOf("kroom-webapp-authoring-demo", "kroom-plugin-scratchpad", "kroom-examples", "chifoumi", "chifoumi-common")
 
 subprojects {
     if (name in unpublished) return@subprojects

@@ -27,25 +27,35 @@ class VelocityPlugin(config: VelocityConfig) {
     val engine: VelocityEngine = VelocityEngine().apply {
         setProperty(RuntimeConstants.INPUT_ENCODING, "UTF-8")
 
+        // `stock` serves the templates a build compiled (velocity -20261007-01: resource.loaders is the whole
+        // truth); first in production, after the files in dev so an edited source wins
         if (config.devMode && config.devDir != null) {
             // Dev mode: file first (hot reload), then classpath (for macros library)
-            setProperty(RuntimeConstants.RESOURCE_LOADER, "file,classpath")
-            setProperty("file.resource.loader.class", FileResourceLoader::class.java.name)
-            setProperty("file.resource.loader.path", config.devDir!!.absolutePath)
-            setProperty("file.resource.loader.cache", false)
-            setProperty("file.resource.loader.modificationCheckInterval", 0)
-            setProperty("classpath.resource.loader.class", ClasspathResourceLoader::class.java.name)
+            setProperty(RuntimeConstants.RESOURCE_LOADERS, "file,classpath,stock")
+            setProperty("resource.loader.file.class", FileResourceLoader::class.java.name)
+            setProperty("resource.loader.file.path", config.devDir!!.absolutePath)
+            setProperty("resource.loader.file.cache", false)
+            setProperty("resource.loader.file.modification_check_interval", 0)
+            setProperty("resource.loader.classpath.class", ClasspathResourceLoader::class.java.name)
+        } else if (config.templatePath != null) {
+            // Production: templates under templatePath by bare name, macros library at classpath root
+            setProperty(RuntimeConstants.RESOURCE_LOADERS, "stock,templates,root")
+            setProperty("resource.loader.templates.class", ClasspathResourceLoader::class.java.name)
+            setProperty("resource.loader.templates.path", config.templatePath)
+            setProperty("resource.loader.root.class", ClasspathResourceLoader::class.java.name)
         } else {
-            // Production: the classpath, under templatePath first, then its root (the macro library)
-            setProperty(RuntimeConstants.RESOURCE_LOADERS, "templates,classpath")
-            setProperty("resource.loader.templates.class", TemplatePathLoader::class.java.name)
-            setProperty("resource.loader.templates.path", config.templatePath.orEmpty())
+            // Production: everything at classpath root
+            setProperty(RuntimeConstants.RESOURCE_LOADERS, "stock,classpath")
             setProperty("resource.loader.classpath.class", ClasspathResourceLoader::class.java.name)
         }
 
         // Load kroom macros library
         setProperty(RuntimeConstants.VM_LIBRARY, "kroom-macros.vtl")
         setProperty(RuntimeConstants.VM_LIBRARY_AUTORELOAD, config.devMode)
+
+        // a value is data, escaped for where it lands in a web page (`.html`, or an `##@output web` header);
+        // markup is a SafeText. An application's own handler, or none, goes in `properties`
+        setProperty("event_handler.reference_insertion.class", "org.apache.velocity.engine.sink.DynamicEscaper")
 
         config.properties.forEach { (key, value) -> setProperty(key, value) }
 
@@ -61,6 +71,14 @@ class VelocityPlugin(config: VelocityConfig) {
         }
 
         init()
+
+        // kroom-velocity-markdown, when deployed: a velocity 3.0 native macro, configured by the `markdown.*`
+        // properties (prefix stripped). Same classpath question as the directives above, asked the same way.
+        try {
+            val factory = ClassUtils.getClass(MARKDOWN_MACRO).getMethod("fromProperties", Map::class.java)
+            val markdown = config.properties.filterKeys { it.startsWith("markdown.") }.mapKeys { it.key.removePrefix("markdown.") }
+            addMacro("markdown", factory.invoke(null, markdown) as org.apache.velocity.engine.VtlMacro)
+        } catch (_: ClassNotFoundException) { /* kroom-velocity-markdown not deployed */ }
     }
 
     val versionCache: WebResourceVersionCache? = config.versionCache
@@ -148,6 +166,8 @@ class VelocityPlugin(config: VelocityConfig) {
 
         /** Sibling modules' custom directives, by name: each registers iff its module is deployed.
          *  No dependency either way — the classpath is the only thing asked. */
+        private const val MARKDOWN_MACRO = "com.republicate.kroom.velocity.markdown.MarkdownMacro"
+
         private val OPTIONAL_DIRECTIVES = listOf(
             "com.republicate.kroom.webapp.l10n.TranslateDirective"
         )
