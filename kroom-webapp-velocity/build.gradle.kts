@@ -2,20 +2,18 @@ description = "Kroom webapp velocity - Velocity templating plugin"
 
 plugins {
     alias(libs.plugins.jvm)
-    `maven-publish`
 }
 
 java {
     toolchain {
         languageVersion.set(JavaLanguageVersion.of(21))
     }
-    withSourcesJar()
 }
 
 dependencies {
     api(project(":kroom-webapp-core"))
+    api(project(":kroom-common"))              // PathTemplate: placeholder pages and content blocks share it
     api(libs.velocity.engine.core)
-    api(libs.velocity.tools.generic)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.junit.jupiter.api)
@@ -24,12 +22,4 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
-}
-
-publishing {
-    publications {
-        create<MavenPublication>("maven") {
-            from(components["java"])
-        }
-    }
 }

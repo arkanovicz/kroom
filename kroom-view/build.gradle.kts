@@ -2,39 +2,15 @@
 
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 description = "Kroom view components - WebView integration for embedding kroom webapps"
 
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.multiplatform)
-    `maven-publish`
 }
 
-
-android {
-    namespace = "com.republicate.kroom.view"
-    compileSdk = 34
-
-    defaultConfig {
-        minSdk = 24
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_21
-        targetCompatibility = JavaVersion.VERSION_21
-    }
-
-    buildFeatures {
-        viewBinding = true
-        buildConfig = true
-    }
-
-    // ViewHandler logs through android.util.Log, a stub in unit tests
-    testOptions {
-        unitTests.isReturnDefaultValues = true
-    }
-}
 
 kotlin {
     applyDefaultHierarchyTemplate {
@@ -61,9 +37,15 @@ kotlin {
         }
     }
 
-    // Android JVM target
-    androidTarget {
-        publishLibraryVariants("release")
+    // Android JVM target; the layout and themes need resources, off by default on this plugin
+    android {
+        namespace = "com.republicate.kroom.view"
+        compileSdk = 36
+        minSdk = 24
+        compilerOptions { jvmTarget.set(JvmTarget.JVM_21) }
+        androidResources { enable = true }
+        // ViewHandler logs through android.util.Log, a stub in host tests
+        withHostTest { isReturnDefaultValues = true }
     }
 
     // JS targets
@@ -116,14 +98,12 @@ kotlin {
         val jvmMain by getting {
             dependencies {
                 implementation(libs.velocity.engine.core)
-                implementation(libs.velocity.tools.generic)
             }
         }
 
         val androidMain by getting {
             dependencies {
                 implementation(libs.velocity.engine.core)
-                implementation(libs.velocity.tools.generic)
                 implementation(libs.androidx.core)
                 implementation(libs.androidx.appcompat)
                 implementation(libs.androidx.webkit)

@@ -3,7 +3,6 @@ description = "Kroom server"
 plugins {
     alias(libs.plugins.jvm)
     application
-    `maven-publish`
 }
 
 java {
@@ -17,7 +16,7 @@ application {
 }
 
 dependencies {
-    implementation(project(":kroom-common"))
+    api(project(":kroom-common")) // Event is the room's API
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.content.negotiation)
@@ -31,16 +30,4 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
-}
-
-java {
-    withSourcesJar()
-}
-
-publishing {
-    publications {
-        create<MavenPublication>("maven") {
-            from(components["java"])
-        }
-    }
 }

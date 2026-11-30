@@ -11,7 +11,6 @@ description = "Kroom common code"
 
 plugins {
     alias(libs.plugins.multiplatform)
-    `maven-publish`
     alias(libs.plugins.atomicfu)
 }
 
@@ -108,7 +107,11 @@ kotlin {
                 implementation(libs.kotlin.reflect)
             }
         }
-        val jvmTest by getting
+        val jvmTest by getting {
+            dependencies {
+                runtimeOnly(libs.slf4j.simple) // kson logs through slf4j on the JVM
+            }
+        }
         val commonJsMain by getting
         val commonJsTest by getting
         val jsMain by getting
@@ -124,12 +127,4 @@ kotlin {
     }
 }
 
-/*
-publishing {
-    publications {
-        create<MavenPublication>("maven") {
-            from(components["java"])
-        }
-    }
-}
- */
+/* */

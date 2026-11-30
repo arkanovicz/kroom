@@ -18,7 +18,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsCompat.Type
 import androidx.core.view.WindowInsetsControllerCompat
-import com.republicate.kroom.view.databinding.ActivityKroomBinding
 import java.io.ByteArrayInputStream
 
 private const val TAG = "kroom"
@@ -36,7 +35,7 @@ private const val TAG = "kroom"
  */
 abstract class KroomActivity : AppCompatActivity() {
 
-    private lateinit var binding: ActivityKroomBinding
+    private lateinit var root: View
     protected lateinit var webView: WebView
 
     /**
@@ -126,9 +125,9 @@ abstract class KroomActivity : AppCompatActivity() {
 
         ViewHandler.setContext(this)
 
-        binding = ActivityKroomBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-        webView = binding.webview
+        root = layoutInflater.inflate(R.layout.activity_kroom, null)
+        setContentView(root)
+        webView = root.findViewById(R.id.webview)
 
         if (isImmersiveMode()) immerse()
         // edge-to-edge enforced: the window fits nothing for us, and a WebView ignores its padding
@@ -176,7 +175,7 @@ abstract class KroomActivity : AppCompatActivity() {
         val state = window.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()
         @Suppress("DEPRECATION") // below API 30 the keyboard is an inset only under it
         window.setSoftInputMode(state or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { root, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(root) { root, insets ->
             val room = insets.getInsets(types)
             root.setPadding(room.left, room.top, room.right, room.bottom)
             WindowInsetsCompat.CONSUMED

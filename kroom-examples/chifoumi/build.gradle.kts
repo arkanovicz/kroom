@@ -2,6 +2,7 @@ description = "Chifoumi Arena - Rock-Paper-Scissors-Well multiplayer game"
 
 plugins {
     alias(libs.plugins.jvm)
+    alias(libs.plugins.kotlin.serialization) // the session cookie needs a serializer under ktor 3
     application
 }
 
@@ -17,6 +18,7 @@ application {
 
 dependencies {
     implementation(project(":kroom-webapp-core"))
+    implementation(project(":kroom-webapp-assets")) // the stock scripts the pages load from /js/
     implementation(project(":kroom-webapp-velocity"))
     implementation(project(":kroom-webapp-l10n"))
     // implementation(project(":kroom-webapp-oauth"))  // TODO: add later
@@ -25,4 +27,12 @@ dependencies {
     implementation(libs.ktor.server.sessions)
     implementation(libs.ktor.server.sse)
     implementation(libs.slf4j.simple)
+
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.junit.jupiter.api)
+    testRuntimeOnly(libs.junit.jupiter.engine)
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
