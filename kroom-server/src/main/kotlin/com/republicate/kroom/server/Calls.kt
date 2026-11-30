@@ -76,7 +76,10 @@ private fun Route.serve(base: String, resolve: suspend (ApplicationCall) -> Room
         call.inRoom(resolve) { room ->
             if (name !in room.events.names) return@inRoom call.json(HttpStatusCode.NotFound, refusal("unknown"))
             val json = Json.parse(body) as? Json.MutableObject ?: return@inRoom call.json(HttpStatusCode.BadRequest, refusal("not_an_object"))
-            call.verdict(room.act(user, call.tabId, name, json))
+            var unserved = false
+            val event = room.act(user, call.tabId, name, json) { unserved = true }
+            if (unserved) throw ClosedSendChannelException("room '${room.id}' is closed")   // resolved again
+            call.verdict(event)
         } ?: call.noRoom()
     }
     get("$base/events") {
@@ -115,14 +118,13 @@ private suspend fun ApplicationCall.refuse(user: User?) =
 /**
  * One intent's reply is its verdict and nothing else: `200` `{}` applied; `403` `{reason}` for whom the room refuses
  * (`spectator`, `forbidden`), `400` `{reason, args}` otherwise. The effects come down the stream, to the emitter like
- * to everyone. A room closed meanwhile is resolved again ([inRoom]).
+ * to everyone.
  */
 private suspend fun ApplicationCall.verdict(event: Event) {
     val reason = event.meta.reason
     when {
         // a store may have moved it on to PERSISTED already: the verdict is rejected or not
         event.stage != Stage.REJECTED -> json(HttpStatusCode.OK, "{}")
-        reason == "closed" -> throw ClosedSendChannelException("closed")
         reason == "spectator" || reason == "forbidden" -> json(HttpStatusCode.Forbidden, refusal(reason, event.meta.args ?: Json.Object()))
         else -> json(HttpStatusCode.BadRequest, refusal(reason ?: "rejected", event.meta.args ?: Json.Object()))
     }

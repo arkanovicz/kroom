@@ -3,6 +3,10 @@ package com.republicate.kroom.server
 import com.republicate.kroom.event.Chat
 import com.republicate.kroom.event.ChatLogic
 import com.republicate.kroom.event.ChatState
+import com.republicate.kroom.event.Event
+import com.republicate.kroom.event.Logic
+import com.republicate.kroom.event.Reason
+import com.republicate.kroom.event.RoomEvents
 import com.republicate.kson.Json
 import io.ktor.client.plugins.sse.*
 import io.ktor.client.request.*
@@ -27,6 +31,10 @@ class Club(id: String, val level: String, val members: Set<String> = emptySet())
     }
 }
 
+class Shutter(json: Json.MutableObject = Json.MutableObject()) : Event("shutter", json = json)
+object ShutEvents : RoomEvents() { val shutter = intent(::Shutter) }
+class Shutting(decided: () -> Unit) : Logic<LogicRoomTest.Counter>(ShutEvents) { init { on(ShutEvents.shutter) { _, _, _ -> decided(); Reason("closed") } } }
+
 /** A chat alice writes in and everyone signed-in reads. */
 class Gallery(id: String) : ChatRoom<Chat, ChatState<Chat>>(id, MemoryChatHistory(), ChatState(), ChatLogic()) {
     override fun role(user: User?) = when (user?.userId) { null -> null; "alice" -> Role.ACTOR; else -> Role.SPECTATOR }
@@ -39,6 +47,17 @@ class RouteTest {
         { call -> call.request.headers["X-User"]?.let { Users.getOrCreate(it, it) } }
 
     @BeforeTest fun clean() = Users.clear()
+
+    @Test fun `an app's own closed is a verdict like any other, decided once`() = testApplication {
+        var decided = 0
+        val room = LogicRoom("route-${n++}", LogicRoomTest.Counter(), Shutting { decided++ })
+        routing { route("/api") { room(room, principal); rooms({ null }, principal) } }
+        client.post("/api/rooms/${room.id}/shutter") { header("X-User", "alice"); setBody("{}") }.let {
+            assertEquals(HttpStatusCode.BadRequest, it.status)
+            assertEquals("closed", (Json.parse(it.bodyAsText()) as Json.Object).getString("reason"))
+        }
+        assertEquals(1, decided)
+    }
 
     @Test fun `one route per intent, the verdict on the reply`() = testApplication {
         val room = LogicRoom("route-${n++}", LogicRoomTest.Counter(), LogicRoomTest.Rule)

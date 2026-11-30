@@ -218,7 +218,8 @@ abstract class Room<S : Any>(val id: String, val events: RoomEvents = RoomEvents
      */
     fun act(actor: Actor, event: Event): Deferred<Event> = CompletableDeferred<Event>().also { act(actor, event, it, gated = false) }
 
-    private fun act(actor: Actor, event: Event, verdict: CompletableDeferred<Event>, gated: Boolean) {
+    // [unserved] is told, before the verdict, that the room shut without deciding: the reason's name is an app's to use
+    private fun act(actor: Actor, event: Event, verdict: CompletableDeferred<Event>, gated: Boolean, unserved: () -> Unit = {}) {
         val refused = when {
             actor is Spectator -> Reason("spectator")
             event.name in system || handlers[event.name] == null -> Reason("unknown")
@@ -235,7 +236,7 @@ abstract class Room<S : Any>(val id: String, val events: RoomEvents = RoomEvents
         }
         if (refused != null) { verdict.complete(event.reject(refused).also(::trace)); return }
         trace(event)
-        if (!queue.trySend(Op.Act(actor, event, verdict, gated)).isSuccess) verdict.complete(event.reject(Reason("closed")))
+        Op.Act(actor, event, verdict, gated, unserved).let { if (!queue.trySend(it).isSuccess) it.abort() }
     }
 
     /**
@@ -243,12 +244,14 @@ abstract class Room<S : Any>(val id: String, val events: RoomEvents = RoomEvents
      * [catalog]; the connection id is composed server-side so the client lands under its own user. [role] decides
      * on the loop, in the step that applies it: `spectator`, or `forbidden` when the user is nobody here.
      */
-    suspend fun act(user: User, tab: String?, name: String, json: Json.MutableObject): Event {
+    suspend fun act(user: User, tab: String?, name: String, json: Json.MutableObject): Event = act(user, tab, name, json) {}
+
+    internal suspend fun act(user: User, tab: String?, name: String, json: Json.MutableObject, unserved: () -> Unit): Event {
         val connectionId = Actor.connectionId(user, tab)
         // the role, not how the tab joined, says who acts: a spectator seated since acts from its next intent
         val actor = getActor(connectionId)?.takeIf { it !is Spectator } ?: Actor(connectionId, user)
         val event = events.of(name, json) ?: return Generic(name, json).reject(Reason("unknown")).also(::trace)
-        return CompletableDeferred<Event>().also { act(actor, event, it, gated = true) }.await()
+        return CompletableDeferred<Event>().also { act(actor, event, it, gated = true, unserved) }.await()
     }
 
     // ---- emissions
@@ -653,7 +656,7 @@ abstract class Room<S : Any>(val id: String, val events: RoomEvents = RoomEvents
 
     private fun Op.abort() {
         when (this) {
-            is Op.Act -> verdict.complete(event.reject(Reason("closed")))
+            is Op.Act -> { unserved(); verdict.complete(event.reject(Reason("closed"))) }
             is Op.Join -> ready.complete(closed())
             is Op.Leave -> done.complete(Unit)
             is Op.Ask -> answer.completeExceptionally(ClosedSendChannelException("room '$id' is closed"))
@@ -662,7 +665,7 @@ abstract class Room<S : Any>(val id: String, val events: RoomEvents = RoomEvents
     }
 
     private sealed class Op {
-        class Act(val actor: Actor, val event: Event, val verdict: CompletableDeferred<Event>, val gated: Boolean) : Op()
+        class Act(val actor: Actor, val event: Event, val verdict: CompletableDeferred<Event>, val gated: Boolean, val unserved: () -> Unit) : Op()
         class Emit(val event: Event, val to: List<String>) : Op()
         class Run(val block: () -> Unit) : Op()
         class Join(val actor: Actor, val ready: CompletableDeferred<Channel<ServerSentEvent>>) : Op()
