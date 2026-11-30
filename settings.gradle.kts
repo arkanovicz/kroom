@@ -17,6 +17,9 @@ include("kroom-webapp-auth")
 include("kroom-webapp-push")
 include("kroom-webapp-images")
 
+// Rendering
+include("kroom-markdown-core")
+
 // Examples
 include("kroom-examples:chifoumi")
 project(":kroom-examples:chifoumi").projectDir = file("kroom-examples/chifoumi")
