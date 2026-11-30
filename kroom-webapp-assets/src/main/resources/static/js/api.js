@@ -55,15 +55,32 @@ const api = (function() {
     // Body-carrying request. FormData passes through untouched (the browser sets the
     // multipart Content-Type + boundary); anything else is sent as JSON. Either way the
     // Accept and Authorization headers are kept — only Content-Type is dropped for uploads.
-    function send(method, path, body) {
+    function send(method, path, body, extra) {
         const isForm = body instanceof FormData;
         return fetch(base + path, {
             credentials: "same-origin",
             method,
             body: isForm ? body : JSON.stringify(body),
-            headers: isForm ? headers(undefined, false) : headers()
+            headers: Object.assign(isForm ? headers(undefined, false) : headers(), extra)
         });
     }
+
+    // One id per tab: taken out of sessionStorage at load and put back on pagehide, so a reload
+    // finds it again while a tab duplicated alive (its storage copied) finds none and makes its own.
+    let tab = null;
+    try {
+        tab = sessionStorage.getItem('kroom.tabId');
+        sessionStorage.removeItem('kroom.tabId');
+    } catch (_) { /* storage blocked */ }
+    if (!tab) {
+        // randomUUID needs a secure context
+        tab = window.crypto?.randomUUID?.()
+            ?? Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+    }
+    window.addEventListener('pagehide', () => {
+        try { sessionStorage.setItem('kroom.tabId', tab); } catch (_) { /* this page's life only */ }
+    });
+    const tabId = () => tab;
 
     return {
         get: (path, accept) => fetch(base + path, {
@@ -105,6 +122,24 @@ const api = (function() {
 
         deleteJson: (path, body) => {
             return api.delete(path, body)
+                .then(resp => resp.ok ? (resp.body ? resp.json() : Promise.resolve({})) : Promise.reject(resp))
+                .catch(err => error(err));
+        },
+
+        tabId,
+
+        // where the API answers, for the URLs a caller builds itself (a room's stream)
+        base,
+
+        // The reply is the verdict: 200 accepted, 4xx rejects with `.data` = {reason, args}; the
+        // effects come down the stream. `target` is a room name (the intent has its own path,
+        // `rooms/<room>/<type>`, the payload its body), or a path of the app's own when it holds a slash
+        // (the body carries the name as `type`).
+        act: (target, type, payload) => {
+            const own = target.includes('/');
+            const path = own ? target : `rooms/${encodeURIComponent(target)}/${encodeURIComponent(type)}`;
+            // on an app's own path the intent's name wins over a payload key: it keys the verdict
+            return send('POST', path, own ? { ...payload, type } : payload, { 'X-Kroom-Tab': tabId() })
                 .then(resp => resp.ok ? (resp.body ? resp.json() : Promise.resolve({})) : Promise.reject(resp))
                 .catch(err => error(err));
         }

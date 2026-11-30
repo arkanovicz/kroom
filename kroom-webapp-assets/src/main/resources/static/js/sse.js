@@ -3,6 +3,7 @@
 //
 // Browser: uses native EventSource
 // Native WebView: delegates to window.kroomSSE if provided by the app
+// No replay: a (re)connection starts from the room's `state` snapshot; `?tabId=` names the tab.
 
 /**
  * SSE connection with automatic reconnection and platform abstraction.
@@ -29,6 +30,13 @@ class SSEConnection {
         this.provider = window.kroomSSE || null;
     }
 
+    // the server aims a tab's own feedback by this id
+    _url() {
+        const tab = typeof api !== 'undefined' && api.tabId ? api.tabId() : null;
+        if (!tab) return this.url;
+        return this.url + (this.url.includes('?') ? '&' : '?') + `tabId=${encodeURIComponent(tab)}`;
+    }
+
     connect() {
         if (this.eventSource) {
             this.disconnect();
@@ -36,7 +44,7 @@ class SSEConnection {
 
         if (this.provider) {
             // Native bridge - delegate to app
-            this.provider.connect(this.url, {
+            this.provider.connect(this._url(), {
                 onOpen: () => {
                     this.connected = true;
                     console.log(`SSE connected to ${this.url} (native)`);
@@ -53,7 +61,7 @@ class SSEConnection {
             });
         } else {
             // Browser - use EventSource
-            this.eventSource = new EventSource(this.url);
+            this.eventSource = new EventSource(this._url());
 
             this.eventSource.onopen = () => {
                 this.connected = true;
@@ -119,7 +127,7 @@ class SSEConnection {
             if (handler) {
                 this.handlers[eventName] = this.handlers[eventName].filter(h => h !== handler);
             } else {
-                delete this.handlers[eventName];
+                this.handlers[eventName] = []; // the EventSource listener stays bound, once
             }
         }
         return this;
@@ -150,6 +158,14 @@ class SSEConnection {
                 console.error(`Failed to parse JSON for ${eventName}:`, err);
             }
         });
+    }
+
+    /**
+     * Mirror events into a store: event name = action type. EventSource has no wildcard, hence the names.
+     */
+    into(store, ...names) {
+        names.forEach(name => this.onJson(name, payload => store.dispatch({ type: name, payload })));
+        return this;
     }
 
     isConnected() {
