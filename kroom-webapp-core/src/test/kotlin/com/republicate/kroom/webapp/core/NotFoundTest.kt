@@ -17,7 +17,7 @@ class NotFoundTest {
         application {
             installCore()
             routing {
-                get("/api/thing") { respondError("no such thing", HttpStatusCode.NotFound) }
+                get("/api/thing") { respondError("no such thing", HttpStatusCode.NotFound, "noThing") }
             }
         }
         client.get("/nowhere").let {
@@ -27,7 +27,7 @@ class NotFoundTest {
         client.get("/api/thing").let {
             assertEquals(HttpStatusCode.NotFound, it.status)
             assertEquals(ContentType.Application.Json, it.contentType()?.withoutParameters())
-            assertContains(it.bodyAsText(), "no such thing")
+            assertContains(it.bodyAsText(), """"code":"noThing"""")
         }
     }
 }
