@@ -1,151 +1,193 @@
-# Kroom Server - SSE Playground
+# kroom-server
 
-A Kotlin/Ktor implementation of the SSE (Server-Sent Events) room functionality extracted from the [decoinche](../decoinche) project.
+Rooms, on Ktor. A room holds a state several people share, decides what each may do to it, and tells them all what
+happened. The examples go on from the [front page's poll](../README.md#a-room).
 
-## Overview
+## Declaring a room
 
-This server provides a real-time chat and room management system using Server-Sent Events (SSE). It's designed as both a testing playground and a foundation for migrating advanced SSE features from the decoinche Java/Servlet implementation to Kotlin/Ktor.
+| | |
+|---|---|
+| `State` | the data; `reduce` is the one place that writes it |
+| `Event` | something that happens: a name and fields |
+| `RoomEvents` | the list of them: an `intent` is posted by clients, an `event` emitted by the room alone |
+| `Logic` | the decisions, one per intent |
 
-## Features Implemented
+A decision is one of three answers. Here the poll closes at the tenth vote, and a vote can be taken back:
 
-### Core Architecture
+```kotlin
+class Closed(json: Json.MutableObject = Json.MutableObject()) : Event("closed", json = json) {
+    var votes by int().out
+}
 
-- **Room Class**: Base class for SSE-based real-time communication
-  - Asynchronous event processing with coroutines
-  - Multiple concurrent sessions per user (multi-tab support)
-  - Keep-alive mechanism (2-second interval)
-  - Message sequencing and event queue
-  - Chat history (circular buffer, 50 messages)
-  - User presence tracking
+object PollEvents : RoomEvents() {
+    val vote = intent(::Vote, cancellable = true)
+    val closed = event(::Closed)
+}
 
-- **RoomManager**: Singleton for room lifecycle management
-  - Create/retrieve/remove rooms
-  - Global lobby room
-  - Room info retrieval
-
-### API Endpoints
-
-#### SSE Endpoint
-- `GET /events/{roomName}?login={username}` - Connect to a room via SSE
-
-#### HTTP REST API
-- `GET /api/rooms` - List all rooms
-- `GET /api/rooms/{name}` - Get room info
-- `POST /api/rooms/{name}` - Create a room
-- `POST /api/rooms/{name}/chat` - Send chat message
-
-### Web UI
-- `GET /playground` - Interactive test interface for creating rooms and chatting
-
-## Running the Server
-
-```bash
-./gradlew :kroom-server:run
+object PollLogic : Logic<PollState>(PollEvents) {
+    init {
+        on(PollEvents.vote) { poll, actor, vote ->
+            vote.voter = actor.id
+            when {
+                poll.closed -> Reason("closed")                              // refused
+                poll.ballots.size < 9 -> done                                // accepted
+                else -> emit(Closed().also { it.votes = 10 })                // accepted, and it has consequences
+            }
+        }
+        cancel(PollEvents.vote) { poll, actor, _ -> if (actor.id in poll.ballots) done else Reason("no_vote") }
+    }
+}
 ```
 
-The server will start on http://localhost:8080
+What was accepted reaches the state, then everyone:
 
-## Testing the Playground
+```kotlin
+class PollState : State() {
+    val ballots by keyed(::Ballot)
+    var closed by bool().required
+    init { closed = false }
 
-1. Open http://localhost:8080/playground in your browser
-2. Enter a username
-3. Create a room or join an existing one
-4. Open another browser tab/window with a different username
-5. Chat in real-time!
-
-## Architecture Comparison with Decoinche
-
-### Similarities
-- Room-based architecture
-- Asynchronous event processing
-- User session management
-- Chat history
-- Keep-alive mechanism
-- Context delivery on connection
-
-### Differences (Technology Shift)
-
-| Decoinche (Java/Servlet) | Kroom (Kotlin/Ktor) |
-|--------------------------|---------------------|
-| jeasse-servlet3 library | Ktor SSE plugin |
-| `EventBroadcast` / `EventTarget` | Kotlin Channels |
-| Thread-based event loop | Coroutine-based event loop |
-| `ServletEventTarget` | Channel-based session management |
-| Java synchronization primitives | Kotlin coroutine primitives |
-| `BufferUtils.synchronizedBuffer` | Kotlin `synchronized` + `toList()` |
-
-## Features To Migrate
-
-From the decoinche SSE implementation, the following features are candidates for migration:
-
-1. **Connection Status Detection**
-   - Graceful disconnect handling (1-second timeout)
-   - Robot/bot user detection
-   - Connection recovery
-
-2. **History Recovery**
-   - Last-Event-ID handling
-   - Server restart detection
-   - Event replay from specific message ID
-
-3. **Private Contexts**
-   - User-specific state delivery
-   - Per-user event filtering
-
-4. **Event Recording**
-   - Persistent event logs for replay
-   - Game/session recording
-
-5. **Advanced Room Types**
-   - Game rooms (extending base Room)
-   - Custom state management
-   - Room-specific rules
-
-6. **User Management**
-   - Authentication integration
-   - User-Agent tracking
-   - IP address tracking
-   - Session management
-
-## Current Limitations
-
-- No authentication (login is just a query parameter)
-- No persistent storage
-- No event recording
-- Basic chat only (no rich message types)
-- No private messaging
-- No user status (online/away/offline)
-
-## Next Steps
-
-1. Add proper authentication
-2. Implement Last-Event-ID support for reconnection
-3. Add user presence tracking (online/offline/away)
-4. Implement event recording for replay
-5. Add private context support
-6. Create specialized room types (e.g., GameRoom)
-7. Add automated tests
-
-## Directory Structure
-
-```
-kroom-server/
-├── src/main/kotlin/com/republicate/kroom/server/
-│   ├── Main.kt          # Server setup, routing, HTML playground
-│   ├── Room.kt          # Base room class with SSE functionality
-│   ├── RoomManager.kt   # Room lifecycle management
-│   └── User.kt          # User data class (in Room.kt)
-└── build.gradle.kts     # Build configuration
+    override fun reduce(event: Event) {
+        super.reduce(event)
+        when (event) {
+            is Vote -> ballots.add(Ballot().also { it.id = event.voter; it.choice = event.choice })
+            is Closed -> closed = true
+            is Cancel -> if (event.intent == "vote") event.user?.let { ballots.remove(it) }
+            else -> {}
+        }
+    }
+}
 ```
 
-## Development Notes
+### Fields
 
-- The Room class uses Kotlin Channels to distribute events to SSE sessions
-- Each user can have multiple sessions (multi-tab support)
-- Events are processed asynchronously via a coroutine-based queue
-- The HTML playground is embedded in Main.kt for simplicity
-- All SSE events are JSON-formatted for easy client-side parsing
+| | |
+|---|---|
+| `string()` `int()` `long()` `double()` `bool()` `enum<E>()` | a value |
+| `obj()` `array()` | plain JSON |
+| `obj(::V)` | another declared object |
+| `keyed(::V)` | a list of them, found by `id` |
+| `log(::V, max)` | a list that only grows, the oldest dropped |
+| `seq(::V)` | a list people insert into and reorder |
 
-## License
+| | |
+|---|---|
+| `.required` | refused when absent |
+| `.out` | filled by the logic, refused from a client |
+| `.visibleTo { viewer -> … }` | sent to those it accepts, by user id |
+| `.hidden` | never sent |
 
-Apache 2.0 (same as decoinche project)
+## Serving it
+
+```kotlin
+routing {
+    route("/api") {
+        room(poll) { call -> userOf(call) }                                  // one room
+        rooms({ id -> findGame(id)?.let { GameRoom(it) } }) { call -> userOf(call) }   // built on demand, closed once idle
+    }
+}
+```
+
+`userOf` names the caller, null when anonymous. Each room answers:
+
+| | |
+|---|---|
+| `GET /api/rooms/poll/stream` | a snapshot, then every event (SSE) |
+| `POST /api/rooms/poll/vote` | an intent: `200 {}`, or `400 {reason, args}` |
+| `GET /api/rooms/poll/events` | the declarations, as JSON |
+| `GET /api/rooms/poll/history` | older lines, for a chat |
+
+`401` asks for a login, `403` is for whom the room does not admit, `404` for no such room.
+
+## Who may enter
+
+Signed-in users act, anonymous ones stay out, unless the room says otherwise:
+
+```kotlin
+class Club(id: String, val members: Set<String>) : LogicRoom<PollState>(id, PollState(), PollLogic) {
+    override fun role(user: User?) = when (user?.userId) {
+        null -> null                                                         // not admitted
+        in members -> Role.ACTOR
+        else -> Role.SPECTATOR                                               // sees, posts nothing
+    }
+}
+```
+
+## Presence
+
+Every state has `users`, with a status composed of each user's tabs: `ONLINE`, `IDLE`, `AWAY`. Every room emits `join`,
+`status` and `leave` about them, and counts anonymous visitors in `guests`. A logic may react to these events as to any
+other:
+
+```kotlin
+class Attentive : Logic<PollState>(PollEvents) {
+    init { on(PollEvents.leave) { poll, actor, leave -> done } }
+}
+```
+
+A dropped connection is not a departure yet:
+
+```kotlin
+class Patient : LogicRoom<PollState>("patient", PollState(), PollLogic) {
+    override val leaveGrace = 3_000L                                         // a page reloaded: nobody notices
+    override val lostGrace = 60_000L                                         // a phone in a tunnel: shown LOST, then gone
+}
+```
+
+## Storing
+
+`persist` receives every event, in order, without making the room wait:
+
+```kotlin
+class Stored(val db: Database) : LogicRoom<PollState>("stored", PollState(), PollLogic) {
+    override suspend fun persist(event: Event) { if (event is Vote) db.insert(event.voter!!, event.choice!!) }
+}
+```
+
+## Chat
+
+```kotlin
+val lounge = ChatRoom("lounge")
+```
+
+Its state carries the last 50 lines, its `history` route the older ones (`?before=`, `?after=`, `&n=`). Lines are kept in
+memory unless you implement `ChatHistory` over your database. A line takes fields of your own, stored and sent like the
+rest:
+
+```kotlin
+class Line(json: Json.MutableObject = Json.MutableObject()) : Chat(json) {
+    var pinned by bool().out
+}
+
+object LineEvents : ChatEvents<Line>(::Line)
+
+val forum = ChatRoom("forum", DbHistory(), ChatState(line = ::Line), ChatLogic(Clock.System, LineEvents))
+```
+
+## A lobby: who is in which room
+
+A lobby shows, live, who is in each room of a group. A page opens one stream, whatever the number of rooms:
+
+```kotlin
+val lobby = Lobby("go-club")
+
+class Den(id: String, val secret: Boolean) : LogicRoom<PollState>(id, PollState(), PollLogic, lobby) {
+    override fun show(roster: Roster) = !secret
+}
+```
+
+Serve it like any room. Its state is `{users, rooms: {<id>: {users, guests}}}`, its events:
+
+| | |
+|---|---|
+| `show {roster}`, `hide {room}` | a room appears, or goes |
+| `enter {room, user}`, `exit {room, user}` | someone enters, or leaves |
+| `present {room, user, status}` | someone's status changes |
+
+A room whose `show` answers false leaves no trace there. Call its `announce()` when the answer changes. A `Roster` can
+carry more, such as who is on a call: extend it, with `LobbyState` and `LobbyEvents`.
+
+## See also
+
+- [kroom-webapp-assets](../kroom-webapp-assets/README.md): what a page needs, `api.act`, `sse.js` and `intents.js`.
+- [chifoumi](../kroom-examples/chifoumi): a complete game, its pages in plain JavaScript.

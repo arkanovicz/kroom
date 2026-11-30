@@ -2,250 +2,282 @@
 
 All notable changes to kroom will be documented in this file.
 
-## [0.25]
+## [Unreleased]
+
+### Security
+
+#### kroom-webapp-session
+- `validateReturnTo` let `/\example.org` through
+
+#### kroom-webapp-l10n
+- With `SESSION`, `/fr//example.org` redirected to another site
+
+### Added
+
+#### kroom-common
+- Rooms declared in common Kotlin: `State`, `Event`, `RoomEvents`, `Logic`
+- Chat: `ChatState`, `ChatEvents`, `ChatLogic`
+- Text written by several people: `TextState`, `TextEvents`, `TextLogic`
+- Lobby, who is in which room: `LobbyState`, `LobbyEvents`, `LobbyLogic`
+- `Store`, the same state rebuilt from the events received
+- Presence of users, count of guests
+- `PathTemplate`, paths with placeholders
+
+#### kroom-server
+- `LogicRoom`, a room run by its `Logic`
+- `room()` and `rooms()` routes: stream, intents, event catalog, chat history
+- Rooms built on demand, closed once idle
+- `Room.role()`, who may act, watch or not enter
+- `Room.persist()`, every event in order, off the room's loop
+- `leaveGrace` and `lostGrace`, how long a dropped connection is not a departure
+- `ChatHistory`, a chat's storage
+- `Lobby`, a room of rooms
+- User avatars
+
+#### kroom-webapp-core
+- `respondError()`: optional `code` and `args`
+- `StaticConfig.devDirs`, several directories in dev mode
+- `Mailer`, moved from kroom-webapp-auth (which keeps an alias)
+
+#### kroom-webapp-velocity
+- `placeholderPages()`: `pages/city/_name_.html` serves `/city/{name}`
+- `pages()` serves a directory's `index.html`
+- `resolvePage()` and `pageCatalog()`
+- `privateSegments`, directories never served as pages (default `inc`)
+- `properties`, extra Velocity properties
+
+#### kroom-webapp-l10n
+- `addCatalog()`, a library's own translations
+- `call.language` can be set
+- `PoWriter`, `PsvParser`, `PsvWriter`
+
+#### kroom-webapp-session
+- `localPath()`: a redirect target that stays on the site
+
+#### kroom-webapp-oauth
+- `Profile.claims`, everything the provider said
+
+#### kroom-webapp-assets
+- `intents.js`, buttons that post a room's intents
+- `keys.js`, keyboard shortcuts
+- `markdown.js` and `markdown.css`, a markdown toolbar
+- `i18n.js`, `t()` for scripts
+- `api.act()`, `api.tabId()`, `api.base`
+- `sse.js`: `into(store, ...names)`
+
+#### kroom-webapp-images (new module)
+- Images resized by imgproxy, cached on disk
+
+#### kroom-markdown-core (new module)
+- Markdown to sanitized HTML
+
+### Changed
+
+#### kroom-server (BREAKING)
+- `handleAction` and `ActionResult` are replaced by `Logic`, or by `on()` handlers in the room
+- `onActorJoined`, `onActorLeft`, `onSpectatorJoined` and `onSpectatorLeft` are replaced by the `Join` and `Leave` events
+- `Lobby` singleton renamed `Rooms`
+- `Rooms.getOrCreate()` is `suspend`, and its `build` may answer null
+- Only rooms built on demand close when empty
+- No more replay: `needsHistory`, `historyBufferSize`, `historicizableEvents` and `lastEventId` are gone, a reconnection gets the state
+- `sendStateTo()` is replaced by `stateToJson(actor)`
+- `broadcastToActors()`, `broadcastToSpectators()` and `sendTo()` are replaced by `emit()`
+- `Actor.id` is the user's id, no longer the connection's; `Actor.userId` is gone
+- `actorCount` is gone, use `userCount`
+- `ChatRoom`, `ChatState`: a line is a `Chat`, with an `author` instead of `from`; `ChatMessage` is gone
+- `sendChat()` is `suspend` and takes an `Author`
+- `Table`: hooks are no longer `suspend`, `handleStatusAction()` is replaced by the `seat_status` event
+
+#### kroom-webapp-oauth (BREAKING)
+- `onAuthenticated` takes the claims as third argument
+
+#### kroom-webapp-l10n (BREAKING)
+- `GET /api/i18n/js` is gone, use `$jsTranslations`
+- With `URL_PREFIX`, `/fr/about` serves `pages/about.html`, no longer `pages/fr/about.html`
+- With `URL_PREFIX`, an address without language follows `Accept-Language`
+- `loadBundle()` adds to the language's translations instead of replacing them
+
+#### kroom-webapp-velocity
+- `pages()` leaves unknown paths to the application's fallbacks
+
+#### kroom-webapp-assets
+- `api.js` sends the page's language
+- `KroomAssets.VERSION` is no longer `const`
+
+#### kroom-examples
+- `chifoumi` rewritten on rooms over events
+
+#### Dependencies
+- Kotlin 2.4.21, Gradle 9.4.1, AGP 9.2.1, Dokka 2.2.0
+- ktor 3.6.1, essential-kson 2.18, kotlin-logging 8.0.4, slf4j 2.0.20
+- bouncycastle 1.86, nimbus oauth2-oidc-sdk 11.38.2, web-push 5.1.2
+- kroom-view: `compileSdk` 36, androidx core 1.18.0, appcompat 1.8.0, webkit 1.18.0, material 1.14.0
+
+### Fixed
+
+#### kroom-server
+- A slow client blocked the room
+- A client closing its stream left the room late
+- An event could reach a client before its first state
+
+#### kroom-webapp-core
+- Static files cached by the browser in dev mode
+
+#### kroom-webapp-velocity
+- `#translate` not found with some class loaders
+
+#### kroom-webapp-l10n
+- `logMissing` and `i18nPath` ignored
+- `logMissing` logged every phrase of a language without translations
+- `skipPrefixes`: `/events/` did not skip `/events`
+- `Translator.current` leaked to the thread's next request
+
+#### kroom-webapp-assets
+- domhelper: `click()` did not bubble
+- sse.js: `on()` after `off()` received every event twice
+- Scripts of a snapshot version cached by the browser across restarts
+
+#### kroom-examples
+- `chifoumi` did not run
+
+## [0.25] - 2026-11-24
 
 ### Fixed
 
 #### kroom-view
-- `KroomActivity`, not immersive, where the system draws the window edge to edge (API 35+
-  for an app targeting it): the page was drawn under the status and navigation bars, the
-  display cutout and the soft keyboard. The activity's root now makes room for them and the
-  keyboard resizes the page, as in immersive mode; the bands left show `kroomBackgroundColor`.
-  Nothing changes where the system still fits the window. The WebView's
-  `fitsSystemWindows` is gone: it only set a padding a WebView ignores.
+- `KroomActivity`: page drawn under the system bars and the keyboard on API 35+
 
-## [0.24]
+## [0.24] - 2026-11-18
 
 ### Changed
 
 #### kroom-view
-- Velocity starts with the first template rendered (`ViewHandler.serve` of a path without
-  an extension, jvm and Android), no longer in `KroomActivity.onCreate` nor for a static
-  file: an activity that renders no local template never loads it. `ViewHandler.init()`
-  remains as the explicit early start.
+- Velocity starts with the first template rendered
 
-## [0.23]
+## [0.23] - 2026-11-18
 
 ### Added
 
 #### kroom-view
-- `KroomActivity.isImmersiveMode()` (Android, off by default): override to return true and the
-  status bar is hidden (a swipe shows it for a moment), the navigation bar stays, and the
-  page is drawn into the display cutout (API 28+). The window then stops fitting the page:
-  the activity's root makes room for the navigation bar and the soft keyboard itself, so
-  the keyboard still resizes the page where edge-to-edge is enforced (API 35+). Re-applied
-  when the window regains focus.
+- `KroomActivity.isImmersiveMode()` (Android)
 
 #### kroom-webapp-assets
-- domhelper: `.first()`, `.last()`, `.has(selector)`. `first`/`last` reduce a set to
-  its first/last element (a singleton returns itself); `has` keeps elements with a
-  descendant matching `selector`, returning a `NodeList`. All three are no-match safe
-  (return the empty proxy).
+- domhelper: `.first()`, `.last()`, `.has(selector)`
 
 ### Fixed
 
 #### kroom-webapp-core
-- A 500 answers "Internal Server Error": the exception's message (paths, template names,
-  values) goes to the log only.
-- The 404 handler only fills a 404 that has no body: an API's JSON error reaches its client.
-- What ktor answers by itself is left to it: a `BadRequestException` is a 400 (it was a 500),
-  a call its client left is no logged error.
+- A 500 no longer shows the exception's message
+- A 404 keeps its body
+- A bad request is a 400, no longer a 500
+- A call closed by its client is no longer logged as an error
 
 #### kroom-webapp-l10n
-- `PoParser`: a literal backslash before `n`, `t` or `"` is no longer read as an escape, and
-  the header entry is no longer the translation of the empty string.
+- `PoParser`: literal backslash before `n`, `t` or `"`
+- `PoParser`: header read as the translation of the empty string
 
 ## [0.22] - 2026-06-19
 
 ### Added
 
 #### kroom-webapp-velocity
-- `VelocityConfig.pageRenderer` — set the `pages()` render strategy declaratively in
-  `installVelocity { pageRenderer = … }`, for symmetry with `application()/session()/
-  request()`. Equivalent to the existing post-install `velocity.pageRenderer = …`;
-  null keeps the default `respondVelocity`. l10n still overrides it on install.
+- `VelocityConfig.pageRenderer`, how `pages()` renders
 
 #### kroom-webapp-assets
-- `api.post/put/delete` accept a `FormData` body for file uploads: it's sent as-is so
-  the browser sets the `multipart/form-data` boundary, with `Content-Type` dropped but
-  `Accept`/`Authorization` kept. Non-`FormData` bodies are still JSON as before. The
-  three verbs now share one `send()` helper (was triplicated).
+- `api.js`: `post`, `put` and `delete` accept a `FormData`
 
 ## [0.21] - 2026-06-19
 
 ### Added
 
 #### kroom-webapp-velocity
-- `ApplicationCall.servePage(path, prefix, extension): Boolean` — the lookup behind
-  `pages()`, exposed as a callable. Since ktor scores a root param route (`/{x}`)
-  above the `pages()` tailcard, an app with such a route delegates its no-match
-  branch to `servePage` (renders if a template backs the path, else returns false to
-  fall through) instead of reimplementing the resolve/sanitise/exists logic.
+- `servePage()`, the lookup behind `pages()`
 
 ## [0.20] - 2026-06-19
 
 ### Added
 
 #### kroom-webapp-velocity
-- Read-only **scope chain** for every render: `application ⊂ session ⊂ request`,
-  with the route model most specific. Register per-key providers in the install
-  block — `application(key) { … }`, `session(key) { call -> … }`,
-  `request(key) { call -> … }` — and the value is available in **every** template
-  (e.g. `$user`) without each route passing it; the route model still wins on
-  collision. Providers resolve lazily (memoized per render); scopes are
-  read-through (`#set` lands in a fresh top context). Plugins self-register their
-  own keys via `registerApplication/Session/Request`. `$versions` is now an
-  application-scope provider. The low-level call-less `render(templatePath, model)`
-  is unchanged.
-- `Route.pages(prefix = "pages", extension = "html")` — a convention that renders a
-  clean URI as a template (`/source` → `pages/source.html`, `/legal/terms` →
-  `pages/legal/terms.html`): a content page is *just a template*, no route or model.
-  Mount it **last**, after specific/param routes; it 404s paths with no backing
-  template. Traversal, dotfiles and partials (`header.inc`, the macro library) never
-  resolve. Renders through the scope chain (`$user` etc. apply), via a new
-  `VelocityPlugin.pageRenderer` hook (default `respondVelocity`), overridable so
-  other modules can change the strategy.
+- Template scopes: `application`, `session`, `request` values available in every template
+- `pages()`: `/legal/terms` serves `pages/legal/terms.html`
 
 #### kroom-webapp-l10n
-- `$lang`, `$languages`, `$jsTranslations` are registered as request-scope values,
-  so they are available on every render (not only the translated path), and
-  `respondVelocityTranslated` now renders through the same scope chain — a
-  translated page sees the full base context (`$user`, …) and still translates.
-- On install, overrides `pageRenderer` to `respondVelocityTranslated` — so `pages()`
-  content pages translate automatically when l10n is present.
+- `$lang`, `$languages`, `$jsTranslations` available in every template
+- `pages()` are translated
 
 ## [0.19] - 2026-06-18
 
 ### Changed
 
-- bump ktor version to 3.5.0
+- ktor 3.5.0
 
 ## [0.18] - 2026-06-13
 
 ### Added
 
 #### kroom-webapp-l10n
-- `localeStrategy` (`URL_PREFIX` default, or `SESSION`): in `SESSION` mode the
-  language lives in the session, not the URL — no `/{lang}/` is forced onto
-  links (one canonical URL per page). A `/{lang}/` request pins the language in
-  the session then 302s to the de-prefixed path (`/fr/x → /x`, `/fr → /`);
-  every other path is served as-is, language resolved session → `Accept-Language`
-  → `defaultLanguage`. `URL_PREFIX` behavior is unchanged.
-- `SESSION` requires `installSessions` before `installL10n` (fails fast at
-  startup otherwise); l10n gains an inert `implementation` dependency on
-  kroom-webapp-session, unused under `URL_PREFIX`.
+- `localeStrategy`: language in the URL (`URL_PREFIX`, default) or in the session (`SESSION`, requires `installSessions`)
 
 #### kroom-webapp-session
-- `LocaleSession` plain `locale` cookie and `ApplicationCall.sessionLocale`
-  getter/setter — anonymous-capable language pin, set before any `UserSession`
-  exists.
+- `call.sessionLocale`, kept in a `locale` cookie
 
 ## [0.17] - 2026-06-12
 
 ### Added
 
 #### kroom-webapp-auth
-- Email verification: with a configured `mailer`, `register` holds the
-  registration pending behind an emailed 6-digit code (`{pending:true}`, no
-  principal until confirmed) — `POST /api/auth/{verify,resend}`
-- Password reset: `POST /api/auth/forgot` (always `{ok:true}`, no existence
-  leak) and `POST /api/auth/reset` (sets the password and logs in; creates the
-  credential if absent so OIDC-only accounts can gain one)
-- Guest upgrade: `POST /api/auth/upgrade` attaches email+password to the
-  authenticated no-email principal through the same code flow, preserving id
-  and display name
-- `Mailer` hook (app owns SMTP; awaited, failures answer 502 and keep the code
-  for resend — cooldown and daily cap only advance on successful sends) with
-  overridable `verifyEmail`/`resetEmail` bodies
-- `AuthCodeStore` — pluggable pending-code storage, in-memory default with TTL;
-  constant-time, attempt-limited code checks
-- Abuse limits: per-IP rate limit on the auth routes (`rateLimitPerMinute`,
-  429), per-address resend cooldown and daily mail cap
-- Knobs: `requireVerification` (default true, effective with a mailer),
-  `codeTtlSeconds`, `codeLength`, `maxVerifyAttempts`, `resendCooldownSeconds`,
-  `maxMailsPerDay`, `rateLimitPerMinute`
+- Email verification
+- Password reset
+- Guest upgrade to an email account
+- `Mailer`, with overridable `verifyEmail` and `resetEmail`
+- `AuthCodeStore`, pending codes storage
+- Rate limit per IP, resend cooldown and daily cap per address
 
 ### Changed
 
-#### kroom-webapp-auth
-- **`AuthStore` gained `setPassword(id, hash)` (upsert) and `setEmail(id,
-  email)`** — consumers must implement both
-- `Route.authRoutes` signature is now `(AuthConfig, Argon2Hasher, parser)` —
-  use `installAuth { }`, which is unchanged
+#### kroom-webapp-auth (BREAKING)
+- `AuthStore` must implement `setPassword` and `setEmail`
+- `Route.authRoutes` takes an `Argon2Hasher` (`installAuth` is unchanged)
 
-#### dependencies
-- essential-kson 2.12 → 2.14 (2.13+ broke binary compatibility — align
-  consumers), kddl 0.18 → 0.24
+#### Dependencies
+- essential-kson 2.14 (binary incompatible since 2.13), kddl 0.24
 
 ## [0.16] - 2026-06-11
 
 ### Added
 
 #### kroom-webapp-oauth
-- Apple, GitHub and LinkedIn providers, as `apple { teamId; keyId;
-  servicesClientId; privateKey }`, `github { clientId; clientSecret }` and
-  `linkedin { clientId; clientSecret }` config shortcuts
-- `OAuth2Provider` — raw-OAuth2 path (no OIDC/id_token): explicit
-  authorize/token/userinfo endpoints + `extractProfile(userInfo, fetch)`
-  mapper; `githubProvider(...)` factory with the private-email fallback to
-  `/user/emails` and overridable bases (GitHub Enterprise)
-- `AppleClientSecret` — Sign in with Apple `client_secret` as an ES256 JWT
-  signed with the `.p8` key (nimbus-jose), cached ~4 months
-- `OidcProvider` knobs for non-vanilla providers: `scope`, `extraAuthParams`
-  (Apple's `response_mode=form_post`), `clientSecretSupplier` (dynamic
-  secrets), `clientSecretPost`, `requireNonce = false` (LinkedIn never echoes
-  the nonce)
-- `POST /oauth/callback` for `form_post` response mode; Apple's first-auth
-  `user` field is parsed for the display name
+- Apple, GitHub and LinkedIn providers
+- `OAuth2Provider`, for providers without OIDC
+- `OidcProvider`: `scope`, `extraAuthParams`, `clientSecretSupplier`, `clientSecretPost`, `requireNonce`
+- `POST /oauth/callback`, for `form_post` responses
 
 ### Changed
 
 #### kroom-webapp-oauth
-- `OAuthConfig.providers` is now a list of the new `OAuthProvider` interface
-  (`OidcProvider` and `OAuth2Provider` implement it) — source-compatible for
-  existing google/oidc consumers; `onAuthenticated` is unchanged and the
-  session `id` remains the stable per-provider user id (OIDC `sub`, GitHub
-  numeric id)
+- `OAuthConfig.providers` is a list of `OAuthProvider`
 
 #### kroom-webapp-session
-- The transient `auth_flow` cookie is `SameSite=None` when secure, so the
-  login handshake survives cross-site `form_post` callbacks (Apple); stays
-  `Lax` over plain http
+- `auth_flow` cookie is `SameSite=None` over https
 
 ## [0.15] - 2026-06-10
 
 ### Added
 
 #### kroom-webapp-session (new module)
-- Encrypted session identity shared by the authentication modules, extracted from
-  kroom-webapp-oauth: `UserSession`, the `AuthFlow` redirect-login cookie, the
-  single `installSessions { }` Sessions install, `validateReturnTo`, and
-  `call.userSession` / `call.isAuthenticated`.
+- Encrypted session shared by the authentication modules, extracted from kroom-webapp-oauth
 
 #### kroom-webapp-auth (new module)
-- Email+password identity with OIDC account linking
-- `AuthStore<ID>` — the app owns its dude/credentials schema and maps rows into
-  `Principal<ID>` / `Credential` value projections; `AuthStoreException` rejects a
-  write under app policy (e.g. an email-variant quota)
-- argon2id hashing via BouncyCastle (pure-JVM), self-describing PHC strings,
-  per-hash salt, optional pepper, cost read back on verify
-- `normalizeEmail` (lowercase+trim; `+tag` variants kept distinct) and `emailBase`
-  (`+tag` stripped, for app-side quota grouping)
-- `installAuth<reified ID>` with a `String→ID` parser for Int/Long/String/Uuid (and
-  an `idFromString` override), email-only `register`/`login`/`logout` routes, and
-  `ApplicationCall.authId()`
-- `linkOidc()` — wire into `installOAuth { onAuthenticated }` to find-or-create a
-  principal by normalized email and attach the provider credential
+- Email and password authentication, argon2id hashing
+- `AuthStore`, the application's own users
+- `linkOidc()`, links an OIDC login to an account by email
 
 ### Changed
 
 #### kroom-webapp-oauth (BREAKING)
-- Session ownership moved to the new kroom-webapp-session module. Call
-  `installSessions { sessionSecret; externalUrl; cookieDomain; cookieSecure }`
-  **before** `installOAuth { }`; those four settings moved off `OAuthConfig`.
-- `UserSession`, `validateReturnTo`, `ApplicationCall.userSession` /
-  `isAuthenticated` moved from `com.republicate.kroom.webapp.oauth` to
-  `com.republicate.kroom.webapp.session` — update imports.
+- Call `installSessions` before `installOAuth`
+- `sessionSecret`, `externalUrl`, `cookieDomain` and `cookieSecure` move to `installSessions`
+- `UserSession`, `validateReturnTo`, `call.userSession` and `call.isAuthenticated` move to `com.republicate.kroom.webapp.session`
 
 ## [0.14] - 2026-06-09
 
