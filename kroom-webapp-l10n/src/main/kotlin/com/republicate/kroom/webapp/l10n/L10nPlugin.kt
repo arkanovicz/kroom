@@ -46,8 +46,9 @@ class L10nConfig {
     var skipPrefixes: List<String> = listOf("/api/", "/css/", "/js/", "/img/", "/lib/", "/snd/", "/admin/", "/oauth/", "/events/")
     var skipPaths: List<String> = listOf("/health")
 
-    // Translation source (default: PO files)
-    internal var translationSource: TranslationSource = PoTranslationSource(i18nPath, logMissing)
+    // made once the block has run: what it says holds wherever it says it
+    private var makeSource: () -> TranslationSource = { PoTranslationSource(i18nPath, logMissing) }
+    internal val translationSource: TranslationSource by lazy { makeSource() }
 
     fun language(iso: String, name: String) {
         languages = languages + (iso to name)
@@ -67,14 +68,14 @@ class L10nConfig {
      * Use PO files as translation source (default).
      */
     fun usePo(block: PoTranslationSource.() -> Unit = {}) {
-        translationSource = PoTranslationSource(i18nPath, logMissing).apply(block)
+        makeSource = { PoTranslationSource(i18nPath, logMissing).apply(block) }
     }
 
     /**
      * Use a custom translation source.
      */
     fun useSource(source: TranslationSource) {
-        translationSource = source
+        makeSource = { source }
     }
 }
 
@@ -94,7 +95,8 @@ var ApplicationCall.language: String
         attributes.getOrNull(LanguageKey)?.let { return it }
         val config = application.l10nConfig
         return when (config.localeStrategy) {
-            LocaleStrategy.URL_PREFIX -> config.defaultLanguage
+            // an address without a language (an API's): Accept-Language → default
+            LocaleStrategy.URL_PREFIX -> getPreferredLanguage(request.header(HttpHeaders.AcceptLanguage), config)
             // session pin → Accept-Language → default, all filtered to configured languages
             LocaleStrategy.SESSION ->
                 sessionLocale?.takeIf { it in config.languages }
@@ -126,6 +128,7 @@ fun Application.installL10n(block: L10nConfig.() -> Unit = {}) {
         }
         // Route.pages() renders content pages translated when l10n is present.
         v.pageRenderer = { respondVelocityTranslated(it) }
+        if (config.localeStrategy == LocaleStrategy.URL_PREFIX) v.pageLanguages = config.languages.keys
     }
 
     // First loaded wins: the application's catalog goes before any library's addCatalog.
@@ -201,17 +204,6 @@ fun Application.installL10n(block: L10nConfig.() -> Unit = {}) {
                     }
                 })
                 set("default", config.defaultLanguage)
-            }
-            call.respondText(result.toString(), ContentType.Application.Json)
-        }
-
-        // API endpoint to get JS translations for current language
-        get("/api/i18n/js") {
-            val lang = call.language
-            val translations = config.translationSource.getAllTranslations(lang)
-            val result = com.republicate.kson.Json.MutableObject()
-            translations.forEach { (en, translated) ->
-                result.set(en, translated)
             }
             call.respondText(result.toString(), ContentType.Application.Json)
         }

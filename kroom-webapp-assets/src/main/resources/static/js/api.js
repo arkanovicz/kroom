@@ -14,6 +14,11 @@ const api = (function() {
         if (withJson) {
             ret['Content-Type'] = 'application/json';
         }
+        // the page's language is the answer's, whatever the browser's
+        const lang = document.documentElement.lang;
+        if (lang) {
+            ret['Accept-Language'] = lang;
+        }
         if (typeof apiToken !== 'undefined') {
             ret['Authorization'] = `Bearer ${apiToken}`;
         }

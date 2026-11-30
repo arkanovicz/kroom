@@ -2,7 +2,6 @@ package com.republicate.kroom.webapp.velocity
 
 import com.republicate.kroom.PathTemplate
 import io.ktor.server.application.Application
-import io.ktor.server.request.path
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.application
 import io.ktor.server.routing.get
@@ -22,15 +21,16 @@ import java.util.jar.JarFile
  */
 fun Route.placeholderPages(prefix: String = "pages", extension: String = "html") {
     val velocity = application.velocity
+    val root = language()
     for (template in catalog(velocity, prefix, extension)) {
         val path = PathTemplate(template)
         if (path.isConcrete) continue
-        get(route(path.pattern, prefix, extension)) {
+        root.get(route(path.pattern, prefix, extension)) {
             // concrete beats placeholder: `/city/lyon` takes `pages/city/lyon.html` when one exists. Asked
             // here rather than left to ktor, which scores a param route ABOVE the tailcard [pages] mounts.
-            if (call.servePage(call.request.path().trimStart('/'), prefix, extension)) return@get
+            if (call.servePage(call.pagePath, prefix, extension)) return@get
             // the template keeps its placeholders — they are its identity, and what its blocks expand from
-            call.respondVelocity(template, call.parameters.names().associateWith { call.parameters[it]!! })
+            velocity.renderPage(call, template, call.parameters.names().associateWith { call.parameters[it]!! })
         }
     }
 }
@@ -45,7 +45,7 @@ fun Application.resolvePage(
     prefix: String = "pages",
     extension: String = "html"
 ): Pair<String, Map<String, String>>? {
-    val path = url.substringBefore('?').trim('/')
+    val path = velocity.withoutLanguage(url.substringBefore('?'))
     val segments = path.split('/').filter { it.isNotEmpty() }
     if (!velocity.routable(segments)) return null
     val root = prefix.trimEnd('/')

@@ -50,6 +50,16 @@ class LocaleStrategyTest {
         assertEquals("fr", res.bodyAsText())
     }
 
+    @Test
+    fun `URL_PREFIX without a language in the address reads the browser's`() = testApplication {
+        application {
+            installL10n { languages = mapOf("en" to "English", "fr" to "French") }
+            routing { get("/api/lang") { call.respondText(call.language) } }
+        }
+        assertEquals("fr", client.get("/api/lang") { header(HttpHeaders.AcceptLanguage, "fr") }.bodyAsText())
+        assertEquals("en", client.get("/api/lang").bodyAsText())
+    }
+
     // --- SESSION ---
 
     @Test

@@ -47,7 +47,8 @@ class PoTranslationSource(
     }
 
     override fun onMissing(en: String, iso: String, source: String?) {
-        if (logMissing) {
+        // a language without a catalog was said at load: not once per phrase
+        if (logMissing && !bundles[iso].isNullOrEmpty()) {
             logger.debug("No translation found for '{}' in {}", en, iso)
         }
     }

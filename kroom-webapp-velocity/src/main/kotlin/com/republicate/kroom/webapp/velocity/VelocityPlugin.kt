@@ -99,6 +99,9 @@ class VelocityPlugin(config: VelocityConfig) {
      */
     var pageRenderer: suspend ApplicationCall.(String) -> Unit = config.pageRenderer ?: { respondVelocity(it) }
 
+    /** The languages an address opens with (`/fr/about`), l10n's when they are its addresses'; none: an address is a page's. */
+    var pageLanguages: Set<String> = emptySet()
+
     /**
      * Low-level, call-less render: flat context with `$versions` + model. Unchanged — for callers
      * that have no [ApplicationCall] (no session/request scope available).
@@ -127,7 +130,8 @@ class VelocityPlugin(config: VelocityConfig) {
         val app = ScopeContext(applicationProviders.mapValues { (_, p) -> { _: ApplicationCall -> p() } }, call, null)
         val session = ScopeContext(sessionProviders, call, app)
         val request = ScopeContext(requestProviders, call, session)
-        val withModel = if (model.isEmpty()) request else VelocityContext(model, request)
+        val values = call.attributes.getOrNull(PageValues).orEmpty() + model
+        val withModel = if (values.isEmpty()) request else VelocityContext(values, request)
         return VelocityContext(withModel) // scratch top for #set
     }
 
@@ -135,7 +139,15 @@ class VelocityPlugin(config: VelocityConfig) {
     fun renderForCall(call: ApplicationCall, templatePath: String, model: Map<String, Any?> = emptyMap()): String =
         renderContext(templatePath, scopedContext(call, model))
 
+    /** [template] as [pages] renders any, with [values] in its context: they ride on the call, whoever the renderer is. */
+    internal suspend fun renderPage(call: ApplicationCall, template: String, values: Map<String, Any?>) {
+        call.attributes.put(PageValues, values)
+        try { pageRenderer(call, template) } finally { call.attributes.remove(PageValues) }
+    }
+
     companion object {
+        private val PageValues = io.ktor.util.AttributeKey<Map<String, Any?>>("VelocityPageValues")
+
         /** Sibling modules' custom directives, by name: each registers iff its module is deployed.
          *  No dependency either way — the classpath is the only thing asked. */
         private val OPTIONAL_DIRECTIVES = listOf(
@@ -330,7 +342,7 @@ suspend fun ApplicationCall.servePage(
  * [servePage]. See [servePage] for the lookup/security details.
  */
 fun Route.pages(prefix: String = "pages", extension: String = "html") {
-    get("/{path...}") {
+    language().get("/{path...}") {
         val path = call.parameters.getAll("path").orEmpty().joinToString("/")
         // a miss is left unanswered, not answered 404: whatever handles unhandled calls (a redirect, a log)
         // still gets to see it, and the engine says 404 if nothing does
