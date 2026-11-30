@@ -3,16 +3,16 @@ agp = "9.2.1"
 kotlin = "2.4.21"
 dokka = "2.2.0"
 maven-publish = "0.37.0"
-bouncycastle = "1.81"
-essential-kson = "2.14"
-kotlin-logging = "7.0.7"
+bouncycastle = "1.86"
+essential-kson = "2.18"
+kotlin-logging = "8.0.4"
 kotlinx-atomicfu = "0.33.0"
-ktor = "3.5.0"
-nimbus-oidc-sdk = "11.14"
-slf4j = "2.0.16"
+ktor = "3.6.1"
+nimbus-oidc-sdk = "11.38.2"
+slf4j = "2.0.20"
 velocity = "2.4.1"
-junit-jupiter = "5.13.3"
-web-push = "5.1.1"
+junit-jupiter = "6.1.3"
+web-push = "5.1.2"
 versionsPlugin = "0.67.0"
 
 [libraries]
@@ -37,12 +37,14 @@ velocity-engine-core = { module = "org.apache.velocity:velocity-engine-core", ve
 junit-jupiter-api = { module = "org.junit.jupiter:junit-jupiter-api", version.ref = "junit-jupiter" }
 junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine", version.ref = "junit-jupiter" }
 web-push = { module = "nl.martijndwars:web-push", version.ref = "web-push" }
+# web-push 5.1.2 keeps it at runtime scope; PushService reads the HttpResponse itself
+httpasyncclient = { module = "org.apache.httpcomponents:httpasyncclient", version = "4.1.5" }
 nimbus-oidc-sdk = { module = "com.nimbusds:oauth2-oidc-sdk", version.ref = "nimbus-oidc-sdk" }
 
 # Android
-androidx-core = { module = "androidx.core:core-ktx", version = "1.15.0" }
-androidx-appcompat = { module = "androidx.appcompat:appcompat", version = "1.7.0" }
-androidx-webkit = { module = "androidx.webkit:webkit", version = "1.12.1" }
+androidx-core = { module = "androidx.core:core-ktx", version = "1.18.0" }
+androidx-appcompat = { module = "androidx.appcompat:appcompat", version = "1.8.0" }
+androidx-webkit = { module = "androidx.webkit:webkit", version = "1.18.0" }
 android-material = { module = "com.google.android.material:material", version = "1.14.0" }
 
 [plugins]
