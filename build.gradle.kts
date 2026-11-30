@@ -14,7 +14,7 @@ plugins {
 allprojects {
 
     group = "com.republicate.kroom"
-    version = "0.26"
+    version = "0.27-SNAPSHOT"
 
     repositories {
         google()
