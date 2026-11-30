@@ -50,4 +50,22 @@ class ReturnToValidationTest {
     @Test
     fun `malformed uri rejected`() =
         assertEquals("/", validateReturnTo("ht tp://x", "example.com", null))
+
+    @Test
+    fun `a path a browser reads as another host is none of ours`() {
+        // a backslash is a slash to a browser, a tab or a newline is nothing
+        for (path in listOf("//evil.com", "/\\evil.com", "\\/evil.com", "/\t/evil.com", "/\t\\evil.com", "/\n/evil.com", "\t//evil.com", "/\r\n/evil.com"))
+            assertEquals("/", validateReturnTo(path, "example.com", null), path)
+    }
+
+    @Test
+    fun `a host a browser reads otherwise is none of ours`() {
+        for (url in listOf("https://example.com\\@evil.com/", "https://example.com@evil.com/", "https:/\\evil.com", "https:///evil.com", "https:evil.com", "https://evil.com#@example.com", "https://evil.com\\.example.com"))
+            assertEquals("/", validateReturnTo(url, "example.com", ".example.com"), url)
+    }
+
+    @Test
+    fun `a path keeps what follows its head`() {
+        assertEquals("/x//y?to=//z", validateReturnTo("/x//y?to=//z", "example.com", null))
+    }
 }

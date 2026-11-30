@@ -76,12 +76,18 @@ private fun deriveKey(secret: String, salt: String): ByteArray =
     MessageDigest.getInstance("SHA-256").digest("$salt:$secret".toByteArray())
 
 /**
+ * [path] as a redirect target on this site: one slash, whatever slashes head it. To a browser `//host` and `/\host`
+ * are another site, and a tab or a newline between them is nothing.
+ */
+fun localPath(path: String): String = "/" + path.trimStart { it == '/' || it == '\\' || it <= ' ' }
+
+/**
  * Validate a post-login redirect target: relative paths, the request host,
  * and hosts under [cookieDomain] are allowed; anything else falls back to `/`.
  */
 fun validateReturnTo(returnTo: String?, requestHost: String, cookieDomain: String?): String {
     if (returnTo.isNullOrBlank()) return "/"
-    if (returnTo.startsWith("/") && !returnTo.startsWith("//")) return returnTo
+    if (returnTo.startsWith("/")) return returnTo.takeIf { it == localPath(it) && it.none { c -> c < ' ' } } ?: "/"
     val uri = try { URI(returnTo) } catch (e: Exception) { return "/" }
     if (uri.scheme != "http" && uri.scheme != "https") return "/"
     val host = uri.host ?: return "/"

@@ -1,5 +1,6 @@
 package com.republicate.kroom.webapp.l10n
 
+import com.republicate.kroom.webapp.session.localPath
 import com.republicate.kroom.webapp.session.sessionConfigOrNull
 import com.republicate.kroom.webapp.session.sessionLocale
 import com.republicate.kroom.webapp.velocity.velocity
@@ -180,8 +181,8 @@ fun Application.installL10n(block: L10nConfig.() -> Unit = {}) {
                 val lang = langMatch?.groupValues?.get(1)
                 if (lang != null && lang in config.languages) {
                     call.sessionLocale = lang
-                    val rest = langMatch.groupValues[2].ifEmpty { "/" }  // /fr -> /, /fr/x -> /x
-                    call.respondRedirect("$rest$queryString", permanent = false)
+                    // /fr -> /, /fr/x -> /x, and never another site's
+                    call.respondRedirect("${localPath(langMatch.groupValues[2])}$queryString", permanent = false)
                     finish()
                 }
                 // Any other path: serve as-is; language resolved lazily by call.language.

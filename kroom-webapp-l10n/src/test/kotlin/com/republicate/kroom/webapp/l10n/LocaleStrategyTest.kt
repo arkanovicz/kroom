@@ -83,6 +83,41 @@ class LocaleStrategyTest {
         assertEquals("/", res.headers[HttpHeaders.Location])
     }
 
+    private suspend fun ApplicationTestBuilder.location(path: String) = noRedirectClient().get { url.encodedPath = path.substringBefore('?'); url.encodedParameters.appendAll(parseQueryString(path.substringAfter('?', ""), decode = false)) }.headers[HttpHeaders.Location]
+
+    @Test
+    fun `SESSION never redirects to another site, whatever heads the rest`() = testApplication {
+        l10n(LocaleStrategy.SESSION, withSessions = true)
+        assertEquals("/example.org/x", location("/fr//example.org/x"))
+        assertEquals("/example.org", location("/fr///example.org"))
+        assertEquals("/example.org/x", location("/fr/\\example.org/x"))
+        assertEquals("/example.org/x", location("/fr//\\/example.org/x"))
+        assertEquals("/example.org?a=b", location("/fr//example.org?a=b"))
+        assertEquals("/", location("/fr//"))
+    }
+
+    @Test
+    fun `SESSION keeps the rest past its head`() = testApplication {
+        l10n(LocaleStrategy.SESSION, withSessions = true)
+        assertEquals("/x//y", location("/fr/x//y"))
+        assertEquals("/x/?to=//example.org", location("/fr/x/?to=//example.org"))
+    }
+
+    @Test
+    fun `SESSION with two prefixes ends on the site`() = testApplication {
+        l10n(LocaleStrategy.SESSION, withSessions = true)
+        val second = location("/fr/en//example.org")!!
+        assertEquals("/en//example.org", second)
+        assertEquals("/example.org", location(second))
+    }
+
+    @Test
+    fun `URL_PREFIX stays on the site`() = testApplication {
+        l10n(LocaleStrategy.URL_PREFIX)
+        assertEquals("/en//example.org/x", location("//example.org/x"))
+        assertEquals("/en//example.org/x", location("/de//example.org/x"))
+    }
+
     @Test
     fun `SESSION skips reserved prefixes`() = testApplication {
         l10n(LocaleStrategy.SESSION, withSessions = true)
