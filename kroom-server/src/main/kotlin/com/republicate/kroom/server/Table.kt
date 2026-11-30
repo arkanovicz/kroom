@@ -72,9 +72,15 @@ abstract class Table<S : Any>(id: String, val seatCount: Int) : Room<S>(id) {
     // Seats array (1-indexed, index 0 unused for cleaner API)
     private val seats: Array<Seat> = Array(seatCount + 1) { Seat(it) }
 
+    // loop-confined: the seat of the connection that joins; a failure is its join's to report
+    private var arrival: Result<Int?> = Result.success(null)
+
+    // seated before the snapshot, which says the seat
+    override fun arriving(actor: Actor) { arrival = runCatching { if (actor is Spectator) null else assignActorToSeat(actor) } }
+
     init {
         on(::Join) { actor, _ ->
-            val seatNumber = assignActorToSeat(actor)
+            val seatNumber = arrival.getOrThrow()
             if (seatNumber != null) onPlayerSeated(actor, seatNumber) else onSpectatorJoined(actor)
             null
         }
@@ -84,6 +90,7 @@ abstract class Table<S : Any>(id: String, val seatCount: Int) : Room<S>(id) {
                 if (leave.last == true) { disconnectSeat(actor.user!!); onPlayerDisconnected(actor, seat.number) }
                 else onPlayerConnectionClosed(actor, seat.number)
             }
+            if (seat == null || actor is Spectator) onSpectatorLeft(actor)
             null
         }
         on(::SeatStatus) { actor, status ->
@@ -303,6 +310,9 @@ abstract class Table<S : Any>(id: String, val seatCount: Int) : Room<S>(id) {
 
     /** A connection that found no seat watches. */
     protected open fun onSpectatorJoined(actor: Actor) {}
+
+    /** A connection that watched is gone. */
+    protected open fun onSpectatorLeft(actor: Actor) {}
 
     /**
      * Called when a seated player fully disconnects (no more connections).

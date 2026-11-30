@@ -375,7 +375,11 @@ abstract class Room<S : Any>(val id: String, val events: RoomEvents = RoomEvents
         return true
     }
 
+    /** A connection about to join, not in the room yet: what is emitted here reaches the others, its own snapshot holds it. */
+    internal open fun arriving(actor: Actor) {}
+
     private fun processJoin(actor: Actor) {
+        arriving(actor)
         val channel = Channel<ServerSentEvent>(channelCapacity)
         actor.channel = channel
         // a guest is its connection: one that takes a slot it already held is no newcomer, its one leave is still to come

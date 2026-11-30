@@ -2,6 +2,15 @@
 
 All notable changes to kroom will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+#### kroom-server
+- `Table`: a player's first state did not say their seat
+- `Table`: spectators were given a seat
+- `Table`: `onSpectatorLeft` was gone
+
 ## [0.26] - 2026-11-30
 
 ### Security
