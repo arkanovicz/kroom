@@ -1,6 +1,7 @@
 package com.republicate.kroom.webapp.authoring
 
 import com.republicate.kroom.webapp.core.respondJson
+import com.republicate.kroom.webapp.session.localPath
 import com.republicate.kson.Json
 import io.ktor.http.*
 import io.ktor.server.request.*
@@ -50,14 +51,23 @@ class RedirectRule(val from: String, val to: String, val status: Int) {
         return values
     }
 
-    /** The target, captures filled in, each one encoded: a value never adds a segment, let alone a host. */
-    fun target(values: Map<String, String>, resolvers: Map<String, (Map<String, String>) -> String?>): String? =
-        if (to.startsWith("@")) resolvers[to.drop(1)]?.invoke(values)
-        else CAPTURE.replace(to.removeSuffix("*")) { values[it.groupValues[1]]?.encodeURLPathPart() ?: "" } +
-            (if (to.endsWith("*")) values["*"].orEmpty() else "")
+    /** The target, captures filled in, each one encoded: a value never adds a segment, and nothing the request says names a host. */
+    fun target(values: Map<String, String>, resolvers: Map<String, (Map<String, String>) -> String?>): String? {
+        if (to.startsWith("@")) return resolvers[to.drop(1)]?.invoke(values)
+        val head = CAPTURE.replace(to.removeSuffix("*")) { values[it.groupValues[1]]?.encodeURLPathPart() ?: "" }
+        val rest = if (to.endsWith("*")) values["*"].orEmpty() else ""
+        return when {
+            // the rule's own path, its start filled by the request or not: on this site
+            !to.startsWith("//") && to.first() in "/*{" -> localPath(head + rest)
+            // right after a host, the rest begins a path
+            rest.isNotEmpty() && BARE_HOST.matches(head) -> head + localPath(rest)
+            else -> head + rest
+        }
+    }
 
     companion object {
         private val CAPTURE = Regex("\\{([A-Za-z][A-Za-z0-9]*)}")
+        private val BARE_HOST = Regex("([a-zA-Z][a-zA-Z0-9+.-]*:)?//[^/]*")
         private val CAPTURE_SPLIT = Regex("(?=\\{[A-Za-z][A-Za-z0-9]*})|(?<=})")
 
         /** Rules as understood, and the lines that were not — the admin must see both. */

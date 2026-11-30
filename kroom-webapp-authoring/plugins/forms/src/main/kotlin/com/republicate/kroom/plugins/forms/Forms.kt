@@ -8,6 +8,7 @@ import com.republicate.kroom.webapp.authoring.htmlEscape
 import com.republicate.kroom.webapp.core.respondError
 import com.republicate.kroom.webapp.core.respondJson
 import com.republicate.kroom.webapp.core.respondSuccess
+import com.republicate.kroom.webapp.session.localPath
 import com.republicate.kroom.webapp.session.userSession
 import com.republicate.kson.Json
 import io.ktor.http.*
@@ -143,7 +144,7 @@ class Forms(strings: Map<String, String> = emptyMap()) : Plugin {
     /** The referring page, if it is ours — a form never sends anyone elsewhere. */
     private fun sameSite(referrer: String?, host: String): String {
         val uri = referrer?.let { runCatching { URI(it) }.getOrNull() } ?: return "/"
-        return if (uri.host == null || uri.host == host) (uri.rawPath ?: "/").ifEmpty { "/" } else "/"
+        return if (uri.host == null || uri.host == host) localPath(uri.rawPath.orEmpty()) else "/"
     }
 }
 

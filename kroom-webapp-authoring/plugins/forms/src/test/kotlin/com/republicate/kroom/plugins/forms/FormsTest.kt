@@ -99,4 +99,16 @@ class FormsTest {
         assertEquals(1, forms.purge(site, 420 * day))
         assertEquals(1, messages.list().size)
     }
+
+    @Test
+    fun `the post comes back to this site, whatever the referrer's path looks like`() = testApplication {
+        site()
+        val visitor = createClient { followRedirects = false }
+        suspend fun back(referrer: String) = visitor.submitForm("/forms/contact", parameters {
+            append("name", "Alice"); append("email", "alice@example.org"); append("message", "Bonjour")
+        }) { header(HttpHeaders.Referrer, referrer) }.headers[HttpHeaders.Location]
+        assertEquals("/example.org/x", back("http://localhost//example.org/x"))
+        assertEquals("/", back("http://example.org/x"))
+        assertEquals("/contact", back("http://localhost/contact"))
+    }
 }
