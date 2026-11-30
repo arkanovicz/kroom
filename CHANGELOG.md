@@ -2,7 +2,7 @@
 
 All notable changes to kroom will be documented in this file.
 
-## [Unreleased]
+## [0.26] - 2026-11-30
 
 ### Security
 
