@@ -14,7 +14,7 @@ abstract class State(json: Json.MutableObject = Json.MutableObject()) : JsonView
 
     /**
      * What the writes since it was last cleared went under: the identities ([JsonView.identity]) of every view on each
-     * write's path, when a browser's Room keeps one — the merge's clean door answers for the other items. None on the
+     * write's path, an item removed from a `keyed` field's with them, when a browser's Room keeps one — the merge's clean door answers for the other items. None on the
      * server. A write past the views (`json[k] = v`) leaves no mark: reduce through the fields.
      */
     var dirty: MutableSet<Any>? = null
@@ -61,7 +61,7 @@ val done: Emit<Nothing> = Emit(emptyList())
 
 /**
  * The room's decisions: one handler per intent of its [events], declared on the entry
- * (`on(LobbyEvents.play) { state, actor, play -> … }`), one per cancellable intent's `cancel`. Common
+ * (`on(ChifoumiEvents.play) { state, actor, play -> … }`), one per cancellable intent's `cancel`. Common
  * code, pure and stateless — a function of its arguments and of what the platform hands its
  * constructor (a clock, ids) — the loop's business (framing, numbering) kept out: it runs the same
  * in a test, on the server, in a browser. It decides once the intent's [Event.check] passed: what
