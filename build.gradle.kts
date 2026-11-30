@@ -40,7 +40,7 @@ subprojects {
         if (gradle.startParameter.taskNames.any { it.contains("MavenCentral") }) signAllPublications()
         pom {
             name.set(project.name)
-            description.set(project.description)
+            description.set(provider { project.description })
             url.set("https://github.com/arkanovicz/kroom")
             licenses {
                 license {
