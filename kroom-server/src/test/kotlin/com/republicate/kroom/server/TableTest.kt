@@ -1,5 +1,6 @@
 package com.republicate.kroom.server
 
+import com.republicate.kroom.event.Leave
 import com.republicate.kson.Json
 import io.ktor.sse.*
 import kotlinx.coroutines.channels.Channel
@@ -83,5 +84,16 @@ class TableTest {
         table.assign = { error("no database") }
         assertEquals(listOf("state"), table.join(actor(user("ann"))).frames().map { it.event })
         assertTrue(table.told.isEmpty())
+    }
+
+    private class Twice(id: String) : Table<Json.MutableObject>(id, 2) {
+        override var state = Json.MutableObject()
+        override fun stateToJson(): Json.Object = Json.Object()
+        init { on(::Leave) { _, _ -> null } }
+    }
+
+    @Test fun `an event the table handles is not handled a second time`() {
+        val refused = assertFailsWith<IllegalArgumentException> { Twice("twice") }
+        assertEquals("'leave' handled twice", refused.message)
     }
 }

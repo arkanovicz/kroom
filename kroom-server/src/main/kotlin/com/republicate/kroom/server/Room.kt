@@ -80,11 +80,13 @@ abstract class Room<S : Any>(val id: String, val events: RoomEvents = RoomEvents
      * One declaration: the class (its factory, for the door; its [events] have it as postable) and its handler (for the loop).
      * The handler applies the event to the state and answers null, or a [Reason] to reject it;
      * a thrown [Event.Rejected] is the same, any other exception is `error`, logged. It runs on
-     * the loop: no awaited I/O. What it [emit]s lands before the event's own frame.
+     * the loop: no awaited I/O. What it [emit]s lands before the event's own frame. One handler per event: a
+     * subclass does not take its parent's.
      */
     @Suppress("UNCHECKED_CAST")
     protected fun <E : Event> on(factory: (Json.MutableObject) -> E, handler: (Actor, E) -> Reason?) {
         val name = factory(Json.MutableObject()).name
+        require(name !in handlers) { "'$name' handled twice" }
         if (name !in system) events.register(factory)
         handlers[name] = { actor, event -> handler(actor, event as E) }
     }
@@ -140,8 +142,6 @@ abstract class Room<S : Any>(val id: String, val events: RoomEvents = RoomEvents
     open fun describe(): Json.Object = Json.Object("events" to events.describe())
 
     init {
-        on(::Join) { _, _ -> null }
-        on(::Leave) { _, _ -> null }
         start()
         // its own scope: a stopping room closes the channel, the writer drains it, then ends
         CoroutineScope(Dispatchers.IO).launch {

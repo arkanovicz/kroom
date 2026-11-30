@@ -4,6 +4,11 @@ All notable changes to kroom will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+#### kroom-server (BREAKING)
+- `on()` refuses an event already handled, a parent's included
+
 ### Fixed
 
 #### kroom-server
