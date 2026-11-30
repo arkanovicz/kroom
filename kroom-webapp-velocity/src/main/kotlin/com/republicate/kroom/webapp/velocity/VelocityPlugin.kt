@@ -67,6 +67,12 @@ class VelocityPlugin(config: VelocityConfig) {
 
     val versionCache: WebResourceVersionCache? = config.versionCache
 
+    // where templates are read from — what [placeholderPages] has to browse to find the parameterized ones
+    val templatePath: String? = config.templatePath
+    val devDir: File? = config.devDir?.takeIf { config.devMode }
+
+    val privateSegments: Set<String> = config.privateSegments
+
     // Live scope registries. Populated at install (config block) and post-install by other
     // plugins (e.g. l10n registers $lang). Read-only at render time; mutated only during startup.
     private val applicationProviders = LinkedHashMap(config.applicationProviders)
@@ -182,6 +188,12 @@ class VelocityConfig {
     internal val sessionProviders = LinkedHashMap<String, (ApplicationCall) -> Any?>()
     internal val requestProviders = LinkedHashMap<String, (ApplicationCall) -> Any?>()
 
+    /**
+     * Directory names never served as pages, wherever they sit — where partials live beside the pages that
+     * `#parse` them (`pages/inc/header.html`). A dotted name (`header.inc.html`) is never served either way.
+     */
+    var privateSegments: Set<String> = setOf("inc")
+
     /** How `Route.pages()` renders a resolved template; null keeps the default `respondVelocity`. */
     var pageRenderer: (suspend ApplicationCall.(String) -> Unit)? = null
 
@@ -272,9 +284,14 @@ suspend fun RoutingContext.respondVelocity(
 // `foo.txt`/`header.inc` suffix), no slashes (kills `%2f`-smuggled separators), no empties.
 private val SAFE_SEGMENT = Regex("[A-Za-z0-9_-]+")
 
+/** Whether a page path made of [segments] may be served: every segment clean, none private (`inc/`). */
+internal fun VelocityPlugin.routable(segments: List<String>): Boolean =
+    segments.all { SAFE_SEGMENT.matches(it) && it !in privateSegments }
+
 /**
- * Resolve [path] (one or more `/`-separated clean segments, e.g. `source` or `legal/terms`) to a
- * template `"$prefix/$path.$extension"` and, if it exists, render it via [VelocityPlugin.pageRenderer]
+ * Resolve [path] (`/`-separated clean segments, e.g. `source` or `legal/terms`) to a template
+ * `"$prefix/$path.$extension"` — or, failing that, to the folder's `index` (`/` → `pages/index.html`,
+ * `/docs` → `pages/docs/index.html`) — and, if it exists, render it via [VelocityPlugin.pageRenderer]
  * — so the per-request base context (`$user` …) applies and, when l10n is installed, the page is
  * translated. Returns `true` if a page was served, `false` if the path is unsafe or no template
  * backs it, leaving the response untouched so the caller can fall through (404, next route, …).
@@ -291,26 +308,32 @@ suspend fun ApplicationCall.servePage(
     extension: String = "html"
 ): Boolean {
     val segments = path.split('/').filter { it.isNotEmpty() }
-    if (segments.isEmpty() || segments.any { !SAFE_SEGMENT.matches(it) }) return false
-    val template = "${prefix.trimEnd('/')}/${segments.joinToString("/")}.${extension.trimStart('.')}"
-    if (!velocity.engine.resourceExists(template)) return false
+    if (!velocity.routable(segments)) return false
+    val root = prefix.trimEnd('/')
+    val suffix = ".${extension.trimStart('.')}"
+    val template = listOfNotNull(
+        segments.takeIf { it.isNotEmpty() }?.let { "$root/${it.joinToString("/")}$suffix" },
+        "$root/${(segments + "index").joinToString("/")}$suffix"
+    ).firstOrNull { velocity.engine.resourceExists(it) } ?: return false
     velocity.pageRenderer(this, template)
     return true
 }
 
 /**
  * Mount a convention that renders a clean URI as a template: `/source` → `pages/source.html`,
- * `/legal/terms` → `pages/legal/terms.html`. A content page becomes *just a template* — no route,
+ * `/legal/terms` → `pages/legal/terms.html`, `/` → `pages/index.html` (and a folder's `index` likewise). A content page becomes *just a template* — no route,
  * no model.
  *
- * Mount it **last**, after all specific and param routes: it claims any otherwise-unmatched GET,
- * 404ing paths with no backing template. Note ktor scores a param route (`/{x}`) **above** this
+ * Mount it **last**, after all specific and param routes: it serves any otherwise-unmatched GET a template
+ * backs, and leaves the others unanswered — a 404, once the application's fallbacks have had their look. Note ktor scores a param route (`/{x}`) **above** this
  * tailcard, so an app with a root param route should instead delegate from that handler via
  * [servePage]. See [servePage] for the lookup/security details.
  */
 fun Route.pages(prefix: String = "pages", extension: String = "html") {
     get("/{path...}") {
         val path = call.parameters.getAll("path").orEmpty().joinToString("/")
-        if (!call.servePage(path, prefix, extension)) call.respond(HttpStatusCode.NotFound)
+        // a miss is left unanswered, not answered 404: whatever handles unhandled calls (a redirect, a log)
+        // still gets to see it, and the engine says 404 if nothing does
+        call.servePage(path, prefix, extension)
     }
 }
