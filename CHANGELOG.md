@@ -11,6 +11,9 @@ All notable changes to kroom will be documented in this file.
 - `Table`: spectators were given a seat
 - `Table`: `onSpectatorLeft` was gone
 
+#### kroom-webapp-velocity
+- `templatePath` ignored in production
+
 ## [0.26] - 2026-11-30
 
 ### Security

@@ -36,13 +36,11 @@ class VelocityPlugin(config: VelocityConfig) {
             setProperty("file.resource.loader.modificationCheckInterval", 0)
             setProperty("classpath.resource.loader.class", ClasspathResourceLoader::class.java.name)
         } else {
-            // Production: load from classpath
-            setProperty(RuntimeConstants.RESOURCE_LOADER, "classpath")
-            setProperty("classpath.resource.loader.class", ClasspathResourceLoader::class.java.name)
-            config.templatePath?.let {
-                val prefix = if (it.endsWith("/")) it else "$it/"
-                setProperty("classpath.resource.loader.prefix", prefix)
-            }
+            // Production: the classpath, under templatePath first, then its root (the macro library)
+            setProperty(RuntimeConstants.RESOURCE_LOADERS, "templates,classpath")
+            setProperty("resource.loader.templates.class", TemplatePathLoader::class.java.name)
+            setProperty("resource.loader.templates.path", config.templatePath.orEmpty())
+            setProperty("resource.loader.classpath.class", ClasspathResourceLoader::class.java.name)
         }
 
         // Load kroom macros library
