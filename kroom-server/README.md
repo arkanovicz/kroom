@@ -189,5 +189,5 @@ carry more, such as who is on a call: extend it, with `LobbyState` and `LobbyEve
 
 ## See also
 
-- [kroom-webapp-assets](../kroom-webapp-assets/README.md): what a page needs, `api.act`, `sse.js` and `intents.js`.
-- [chifoumi](../kroom-examples/chifoumi): a complete game, its pages in plain JavaScript.
+- [kroom-client](../kroom-client/README.md): the same room, in the browser.
+- [chifoumi](../kroom-examples/chifoumi): a complete game.

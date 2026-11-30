@@ -13,12 +13,12 @@ technical layers:
 
 Either library works without the other.
 
-With Kroom, you declare a room once, in common Kotlin: its state, its events, its decisions. Kroom takes
-care of the stream, presence and who may see what.
+With Kroom, you declare a room once, in common Kotlin: the server runs its logic, server and browser
+fold the same events into its state, and Kroom takes care of the stream, presence and who may see what.
 
 Around the rooms, the `kroom-webapp-*` modules take on the recurring parts of a web application:
 pages and static resources served by path, OIDC or password login, sessions, translations, push
-notifications, images.
+notifications, images, in-place editing.
 
 ## A room
 
@@ -63,11 +63,14 @@ val poll = LogicRoom("poll", PollState(), PollLogic)
 routing { route("/api") { room(poll) { call -> userOf(call) } } }
 ```
 
-Vote, from a page:
+Show it, with a Velocity template compiled for the browser:
 
-```html
-<button data-intent="vote" data-choice="yes">Yes</button>
-<button data-intent="vote" data-choice="no">No</button>
+```velocity
+##@ state: poll.PollState
+##@output web
+<p>${state.ballots.size} voted.</p>
+<button data-kroom-intent="vote" data-kroom-choice="yes">Yes</button>
+<button data-kroom-intent="vote" data-kroom-choice="no">No</button>
 ```
 
 Alice votes. Everyone learns that she did, only she sees what:
@@ -84,13 +87,13 @@ alice   POST /api/rooms/poll/vote {"choice":"no"}   →  400 {"reason":"already_
 ```
         click ──── POST intent ────▶  check, decide
       verdict ◀─── 200 | 400 ───────  (one loop per room)
-       listen ◀─── SSE frames ──────  fold, broadcast
+fold, refresh ◀─── SSE frames ──────  fold, broadcast
 ```
 
-- **One truth.** The state is the fold of the frames: the same Kotlin, wherever it runs.
+- **One truth.** Server and browser fold the same frames with the same code; the page shows what comes out.
 - **No replay.** A stream opens on a snapshot, so a reconnect is a join.
 - **Visibility is a field's.** What a viewer may not see never leaves the server.
-- **Refused by the rule.** A check is declared with its event, and answered before anything happens.
+- **Refused early.** The page runs the same checks before it posts.
 - **Presence included.** Several tabs, idle users, dropped connections, anonymous guests.
 
 ## Modules
@@ -102,6 +105,7 @@ Each module's README is its reference.
 | **Rooms** | |
 | `kroom-common` | states, events, logic (multiplatform) |
 | [`kroom-server`](kroom-server/README.md) | rooms, chat, lobbies, on Ktor |
+| [`kroom-client`](kroom-client/README.md) | a page on a room (JS) |
 | `kroom-view` | local pages in a native application's web view |
 | **Web application** | |
 | [`kroom-webapp-core`](kroom-webapp-core/README.md) | Ktor foundation, static resources, mail |
@@ -113,13 +117,20 @@ Each module's README is its reference.
 | [`kroom-webapp-assets`](kroom-webapp-assets/README.md) | browser scripts: DOM, API, keys, markdown toolbar |
 | `kroom-webapp-push` | push notifications |
 | [`kroom-webapp-images`](kroom-webapp-images/README.md) | resized images |
+| **Content** | |
+| [`kroom-webapp-authoring`](kroom-webapp-authoring/README.md) | in-place editing, themes, plugins, history in git |
+| [`kroom-velocity-markdown`](kroom-velocity-markdown/README.md) | markdown blocks in pages |
 | `kroom-markdown-core` | markdown to sanitized html |
+| [`kroom-markdown-editor`](kroom-markdown-editor/README.md) | a text several people write at once |
 
 ## Try it
 
 ```bash
-./gradlew :kroom-examples:chifoumi:run   # a game, :8080, two browsers
+./gradlew :kroom-examples:chifoumi:run                         # a game, :8080, two browsers
+sh -c "$(curl -fsSL https://republicate.com/kroom/create.sh)"  # a new site, needs only Docker
 ```
+
+The authoring stack has [a demo](kroom-webapp-authoring/demo/README.md), the site generator [its guide](kroom-webapp-authoring/starter/README.md).
 
 ## License
 

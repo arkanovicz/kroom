@@ -15,8 +15,9 @@ fun Application.module() {
 | `keys.js` | keyboard shortcuts |
 | `i18n.js` | [translated scripts](../kroom-webapp-l10n/README.md#scripts) |
 | `markdown.js` | a markdown toolbar for a textarea |
+| `editor.js` | [a text several people write](../kroom-markdown-editor/README.md) |
 | `push.js` | push notifications |
-| `sse.js`, `intents.js`, `store.js` | a room's page |
+| `sse.js`, `intents.js`, `store.js` | a room's page in plain JavaScript, without [kroom-client](../kroom-client/README.md) |
 
 `KroomAssets` answers their tags, versioned: `KroomAssets.apiScript()`, `KroomAssets.coreScripts()` and so on.
 

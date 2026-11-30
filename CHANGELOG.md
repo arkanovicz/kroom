@@ -4,10 +4,86 @@ All notable changes to kroom will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+#### kroom-client (new module)
+- A page that follows a room: Velocity templates redrawn as events arrive
+- `data-kroom-intent`, buttons and forms that post the room's intents
+- `report()`, the tab's presence
+- Reconnection, the page marked offline meanwhile
+- A template that fails is outlined, the others go on
+- `localized()`, templates in the page's language
+
+#### kroom-markdown-editor (new module)
+- Editor for a text written by several people
+
+#### kroom-velocity-markdown (new module)
+- `#markdown()`, markdown blocks in pages
+- Blocks written in Velocity with `%` directives, sandboxed
+
+#### kroom-webapp-authoring (new module)
+- `installContentSite()`, a site edited in its own pages
+- Block editor: toolbar, completion, preview, drafts, history
+- Pages created, moved and published from the admin bar; their tree is the menu
+- `Storage`: content, settings, records and media, in memory or in files
+- `IdentityProvider` and `Roles`, who may do what
+- `Plugin`, switched on and off from the admin bar
+- `Theme` and `Skin`
+- Mail, redirects and Open Graph settings
+- Not found page
+- English and French
+
+#### kroom-webapp-authoring-git (new module)
+- `GitResourceStore`, content in a git repository
+
+#### kroom-webapp-authoring-starter (new module)
+- Creates a new site
+
+#### kroom-plugin-webmaster (new module)
+- Robots, sitemap, broken links
+
+#### kroom-plugin-forms (new module)
+- Contact form
+
+#### kroom-plugin-gallery (new module)
+- Picture galleries
+
+#### kroom-velocity-l10n (new module)
+- Gradle plugin, templates translated at build
+
+#### kroom-webapp-velocity
+- `KroomAppScope`, for compiled templates
+
+#### kroom-webapp-l10n
+- `TemplateTranslator` and `translateTree()`, templates translated at build
+- `title`, `alt` and `aria-label` attributes are translated
+- `KroomL10nRequestScope`, for compiled templates
+
+#### kroom-webapp-assets
+- `editor.js`, `editor.css` and `text.css`, the editor of a text written by several people
+
 ### Changed
 
 #### kroom-server (BREAKING)
 - `on()` refuses an event already handled, a parent's included
+
+#### kroom-view (BREAKING)
+- Velocity 3
+- Templates not compiled at build need `velocity-engine-scripting` at runtime
+
+#### kroom-webapp-velocity (BREAKING)
+- Velocity 3
+- Templates not compiled at build need `velocity-engine-scripting` at runtime
+- Values are escaped in HTML pages, a tool answers HTML as a `SafeText`
+
+#### kroom-webapp-l10n (BREAKING)
+- `$jsTranslations` is an object, no longer its JSON text
+
+#### kroom-examples
+- `chifoumi`: pages on kroom-client
+
+#### Dependencies
+- velocity 3.0.0-BETA-20261126-01
 
 ### Fixed
 
@@ -18,6 +94,9 @@ All notable changes to kroom will be documented in this file.
 
 #### kroom-webapp-velocity
 - `templatePath` ignored in production
+
+#### kroom-webapp-l10n
+- Text between tags, references or scripts was sometimes not translated
 
 ## [0.26] - 2026-11-30
 

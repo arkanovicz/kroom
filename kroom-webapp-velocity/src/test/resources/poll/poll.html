@@ -1,0 +1,5 @@
+##@ state: poll.PollState
+##@output web
+<p>${state.ballots.size} voted.</p>
+<button data-kroom-intent="vote" data-kroom-choice="yes">Yes</button>
+<button data-kroom-intent="vote" data-kroom-choice="no">No</button>
