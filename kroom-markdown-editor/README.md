@@ -50,8 +50,8 @@ fun open(room: Room<TextState>, frame: Element) { room.edit(frame, preview = "/a
 A click on a paragraph takes it. Others see it follow, and cannot take it. A blank line begins another paragraph. Leaving
 it gives it back. The arrows and `PageUp` / `PageDown` go from one paragraph to the next.
 
-After five idle seconds a paragraph stays its writer's, and anyone may take it, by a click or by `Enter` once it has the
-focus. Its writer has only to go on to keep it. What they type as it is taken is lost.
+After five idle seconds a paragraph stays its writer's, and anyone may take it. A click takes a paragraph no one writes,
+and so does `Enter` once it has the focus. Its writer has only to go on to keep it. What they type as it is taken is lost.
 
 On the wire:
 

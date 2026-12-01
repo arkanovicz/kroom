@@ -128,9 +128,9 @@ class Writer(
         return true
     }
 
-    /** Enter on an idle part, focused: it is taken; false anywhere else. */
+    /** Enter on a part no one writes, free or idle, focused: it is taken; false anywhere else. */
     fun enter(): Boolean {
-        val at = document.activeElement?.takeIf { it.parentElement === root && it.hasAttribute(IDLE) } ?: return false
+        val at = document.activeElement?.takeIf { it.parentElement === root && !it.matches(HELD) } ?: return false
         take(at.getAttribute("data-kroom-ids") ?: return false)
         return true
     }
@@ -256,7 +256,7 @@ class Writer(
 
     private fun held(target: Any?): HTMLTextAreaElement? = (target as? HTMLTextAreaElement)?.takeIf { it === area }
 
-    /** A key that did nothing on [part]: `data-kroom-refused` a moment (text.css makes its border glow), again at each key. */
+    /** A key that did nothing on [part]: `data-refused` a moment (text.css makes its border glow), again at each key. */
     private fun glow(part: HTMLElement) {
         part.removeAttribute(REFUSED)
         part.offsetWidth   // a layout in between: the animation starts over
@@ -279,7 +279,7 @@ class Writer(
         const val PART = "[data-kroom-part], [data-kroom-ids]"
         const val IDLE = "data-idle"
         const val HELD = "[data-holder]:not([$IDLE])"
-        const val REFUSED = "data-kroom-refused"
+        const val REFUSED = "data-refused"
         /** What lays a textarea's text out, copied to measure it. */
         val LAYOUT = listOf("font-family", "font-size", "font-weight", "font-style", "font-variant", "letter-spacing", "word-spacing",
             "line-height", "text-transform", "text-indent", "tab-size", "white-space", "overflow-wrap", "word-break",
@@ -291,7 +291,7 @@ class Writer(
  * A text's region: [template] merged under [root], the part this tab holds typed in through a [Writer], the region's
  * triggers posting in the writer's turn. The page memory is a [TextPage] unless the page has one of its own. With
  * kroom-webapp-assets' keys.js (`window.kroomKeys`), the arrows and the page keys move the writer, the focus in [root],
- * Enter takes an idle part that has it, and a character typed on a part someone else holds makes it glow. With
+ * Enter takes a part no one writes that has it, and a character typed on a part someone else holds makes it glow. With
  * `data-begin` on [root], a text the first snapshot shows empty, and nobody's, opens for writing.
  */
 fun <S : TextState> Room<S>.write(template: String, root: Element, idle: Int = 5000): Writer {

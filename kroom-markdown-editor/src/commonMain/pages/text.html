@@ -4,11 +4,7 @@
 #foreach($part in $state.parts)
 #if($page.mine($part))
 <textarea data-kroom-part="$part.id" spellcheck="false"#if($part.idle) data-idle#end>$part.text</textarea>
-#elseif($part.free)
-<p tabindex="-1" data-kroom-intent="take" data-kroom-ids="$part.id">$part.text</p>
-#elseif($part.idle)
-<p class="held" tabindex="-1" data-kroom-intent="take" data-kroom-ids="$part.id" data-idle data-holder="$page.holder($part)">$part.head<i></i>$part.tail</p>
 #else
-<p class="held" tabindex="-1" data-kroom-ids="$part.id" data-holder="$page.holder($part)">$part.head<i></i>$part.tail</p>
+<p tabindex="-1" data-kroom-ids="$part.id"#if($part.free || $part.idle) data-kroom-intent="take"#end#if(!$part.free) class="held" data-holder="$page.holder($part)"#end#if($part.idle) data-idle#end>$part.head#if(!$part.free)<i></i>#end$part.tail</p>
 #end
 #end

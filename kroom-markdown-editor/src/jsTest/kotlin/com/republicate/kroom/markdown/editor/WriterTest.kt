@@ -322,9 +322,9 @@ class WriterTest {
             desk.part("1").setAttribute("data-holder", "Bob")
             desk.writer.merged()
             assertSame(desk.part("1"), document.activeElement)
-            assertFalse(desk.part("1").hasAttribute("data-kroom-refused"), "nothing was asked yet")
+            assertFalse(desk.part("1").hasAttribute("data-refused"), "nothing was asked yet")
             assertTrue(desk.writer.typed())
-            assertTrue(desk.part("1").hasAttribute("data-kroom-refused"))
+            assertTrue(desk.part("1").hasAttribute("data-refused"))
         }, { assertEquals(2, desk.posted.size) })
     }
 
@@ -504,7 +504,7 @@ class WriterTest {
             { assertTrue(desk.writer.move(up = true, page = false)); desk.refuse(js("({data: {reason: 'held'}})")) },
             {
                 assertSame(desk.part("1"), document.activeElement)        // read-only, while held
-                assertTrue(desk.part("1").hasAttribute("data-kroom-refused"))
+                assertTrue(desk.part("1").hasAttribute("data-refused"))
             },
             { assertEquals(release("2"), desk.posted.last()); desk.reply() },   // writing stops, once the focus settled
             {
@@ -527,7 +527,7 @@ class WriterTest {
                 assertTrue(desk.writer.move(up = true, page = true))        // the caret to the start first
                 assertTrue(desk.writer.move(up = true, page = true))
                 assertSame(desk.part("1"), document.activeElement)
-                assertFalse(desk.part("1").hasAttribute("data-kroom-refused"))
+                assertFalse(desk.part("1").hasAttribute("data-refused"))
                 assertTrue(desk.posted.none { it.startsWith("take") }, "not taken in passing")
             },
             { desk.reply() },
@@ -544,9 +544,12 @@ class WriterTest {
                 desk.refuse(js("({data: {reason: 'held'}})"))               // its holder is back
             },
             {
-                assertTrue(desk.part("1").hasAttribute("data-kroom-refused"))
+                assertTrue(desk.part("1").hasAttribute("data-refused"))
+                desk.part("1").removeAttribute("data-idle")
+                assertFalse(desk.writer.enter(), "someone else writes it")
                 desk.part("3").focus()
-                assertFalse(desk.writer.enter(), "a free part is not Enter's")
+                assertTrue(desk.writer.enter(), "a free part, as an idle one")
+                assertEquals(takes("3"), desk.posted.last())
             })
     }
 
@@ -555,7 +558,7 @@ class WriterTest {
         desk.region("1")
         for (attribute in listOf("data-holder", "data-idle")) desk.part("1").setAttribute(attribute, "Bob")
         desk.part("1").click()
-        assertFalse(desk.part("1").hasAttribute("data-kroom-refused"))
+        assertFalse(desk.part("1").hasAttribute("data-refused"))
     }
 
     @Test fun aCharacterTypedOnAPartSomeoneElseHoldsMakesItGlowAndIsTheWritersOnlyThere() {
@@ -566,10 +569,10 @@ class WriterTest {
         assertFalse(desk.writer.typed(), "in the part held, a key typed is its own feedback")
         desk.part("3").focus()
         assertFalse(desk.writer.typed(), "a free part: nothing")
-        assertFalse(desk.part("3").hasAttribute("data-kroom-refused"))
+        assertFalse(desk.part("3").hasAttribute("data-refused"))
         desk.part("1").focus()
         assertTrue(desk.writer.typed())
-        assertTrue(desk.part("1").hasAttribute("data-kroom-refused"))
+        assertTrue(desk.part("1").hasAttribute("data-refused"))
         desk.button().focus()
         assertFalse(desk.writer.typed(), "out of the text")
     }
@@ -579,9 +582,9 @@ class WriterTest {
         desk.region("1", "2")
         desk.part("1").setAttribute("data-holder", "Bob")
         desk.part("1").click()
-        assertTrue(desk.part("1").hasAttribute("data-kroom-refused"))
+        assertTrue(desk.part("1").hasAttribute("data-refused"))
         desk.part("2").click()
-        assertFalse(desk.part("2").hasAttribute("data-kroom-refused"), "a free part: the region's take, not a glow")
+        assertFalse(desk.part("2").hasAttribute("data-refused"), "a free part: the region's take, not a glow")
         assertEquals(emptyList(), desk.posted)
     }
 }

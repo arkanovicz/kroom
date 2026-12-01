@@ -99,6 +99,70 @@ class EditorTest {
         frame.remove()
     }
 
+    private val shared = """{"id":"2","text":"Two."}],"last":2,"users":{"b":{"id":"b","name":"Bob"}},"me":{"id":"a","name":"Alice"}}"""
+    private val theirs = """{"parts":[{"id":"1","text":"One.","holder":"b","client":"t9","caret":2},$shared"""
+    private val free = """{"parts":[{"id":"1","text":"One."},$shared"""
+    private val Blank.part get() = frame.querySelector(".kroom-text > [data-kroom-ids='1']") as HTMLElement
+
+    @Test fun aPartKeepsTheFocusAsItsHolderRestsGoesOnLeavesItAndComesBack() {
+        val page = Blank(begin = false)
+        page.room.frame("state", theirs)
+        val part = page.part
+        part.focus()
+        val frames = listOf("rest" to """{"id":"1"}""", "write" to """{"id":"1","text":"One!","caret":4}""", "release" to """{"id":"1"}""",
+            "take" to """{"ids":["1"],"user":"b","client":"t9"}""", "rest" to """{"id":"1"}""", "release" to """{"id":"1"}""")
+        val shown = frames.map { (name, data) ->
+            page.room.frame(name, data)
+            assertSame(part, document.activeElement, name)
+            listOf("class", "data-holder", "data-idle", "data-kroom-intent").filter(part::hasAttribute) + part.innerHTML
+        }
+        val held = listOf("class", "data-holder")
+        val idle = held + "data-idle" + "data-kroom-intent"
+        assertEquals(listOf(idle + "On<i></i>e.", held + "One!<i></i>", listOf("data-kroom-intent", "One!"),
+            held + "One!<i></i>", idle + "One!<i></i>", listOf("data-kroom-intent", "One!")), shown)
+        page.frame.remove()
+    }
+
+    @Test fun aFreeBlankPartIsEmptyForItsPlaceholder() {
+        val page = Blank(begin = false)
+        page.snapshot("""{"id":"1","text":"","holder":"b","client":"t9"}""")
+        assertFalse(page.part.matches(":empty"))
+        page.room.frame("release", """{"id":"1"}""")
+        assertTrue(page.part.matches(":empty"))
+        page.frame.remove()
+    }
+
+    /** Two go to the same part: the one refused sees it held, neither busy nor with a reason under it, whichever comes first. */
+    @Test fun aTakeLostLeavesNothingOnThePart(): Promise<Unit> {
+        fun lost(replyFirst: Boolean): Promise<Unit> {
+            val page = Blank(begin = false)
+            lateinit var refuse: (Throwable) -> Unit
+            window.asDynamic().api.act = { _: String, _: String, _: dynamic -> Promise<Any> { _, reject -> refuse = reject } }
+            fun refused() = refuse(js("({data: {reason: 'held'}})").unsafeCast<Throwable>())
+            fun taken() { page.room.frame("take", """{"ids":["1"],"user":"b","client":"t9"}""") }
+            page.room.frame("state", free)
+            page.part.click()
+            return tick().then { if (replyFirst) refused() else taken() }.then { tick() }.unsafeCast<Promise<Unit>>().then {
+                if (replyFirst) assertNotNull(page.frame.querySelector(".intent-reason"))
+                if (replyFirst) taken() else refused()
+            }.then { tick() }.unsafeCast<Promise<Unit>>().then {
+                assertNull(page.frame.querySelector("[aria-busy], [disabled], .intent-reason"), "reply first: $replyFirst")
+                page.frame.remove()
+            }
+        }
+        return lost(true).then { lost(false) }.unsafeCast<Promise<Unit>>()
+    }
+
+    @Test fun aClickOnAPartThatStillGlowsTakesItOnceItsHolderRests(): Promise<Unit> {
+        val page = Blank(begin = false)
+        page.room.frame("state", theirs)
+        page.part.click()
+        assertTrue(page.part.hasAttribute("data-refused"))
+        page.room.frame("rest", """{"id":"1"}""")
+        page.part.click()
+        return tick().then { assertEquals(took, page.asked); page.frame.remove() }
+    }
+
     /** A text's frame, `data-begin` on its text or not, and what its page asks. */
     private class Blank(begin: Boolean = true) {
         val asked = ArrayList<String>()
