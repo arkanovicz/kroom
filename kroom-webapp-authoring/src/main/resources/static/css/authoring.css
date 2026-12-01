@@ -258,8 +258,9 @@ textarea.kroom-source {
     font-size: .8rem;
 }
 
-.diff-insert { background: var(--kroom-diff-insert); }
-.diff-delete { background: var(--kroom-diff-delete); text-decoration: line-through; }
+.kroom-diff ins { background: var(--kroom-diff-insert); color: inherit; text-decoration: none; }
+.kroom-diff del { background: var(--kroom-diff-delete); color: inherit; text-decoration: line-through; }
+.kroom-diff-left ins, .kroom-diff-right del { display: none; }
 
 .kroom-dialog article { max-width: 60rem; }
 

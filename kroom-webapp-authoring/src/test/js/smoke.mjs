@@ -38,7 +38,7 @@ function page(responder, preset = '') {
     };
     if (window.HTMLDialogElement) window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
     window.eval(['domhelper.js', 'api.js', 'keys.js', 'markdown.js'].map(f => readFileSync(`${ASSETS}/${f}`, 'utf8'))
-        .concat(preset, readFileSync(`${OWN}/lib/diff-match-patch/diff_match_patch.js`, 'utf8'),
+        .concat(preset, readFileSync(`${ASSETS}/../lib/diff-match-patch/diff_match_patch.js`, 'utf8'), readFileSync(`${ASSETS}/diff.js`, 'utf8'),
                 readFileSync(`${OWN}/js/authoring.js`, 'utf8')).join('\n;\n'));
     const click = (selector) => window.document.querySelector(selector)
         ?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -288,6 +288,9 @@ const seeded = (draft) => `localStorage.setItem(${JSON.stringify(KEY)}, ${JSON.s
     click('.kroom-submit');
     await sleep(20);
     check('a stale submit opens a diff instead of overwriting', !!$('.kroom-diff'), true);
+    const shown = side => [...$(side).childNodes].map(n => n.nodeName === '#text' ? n.data : `<${n.nodeName.toLowerCase()} ${n.textContent}>`).join('');
+    check('each side holds the whole comparison, by words', ['.kroom-diff-left', '.kroom-diff-right'].map(shown),
+        Array(2).fill('## Titre\n\nle <del mien><ins leur>'));
     check('your text is still yours to keep editing', $('.kroom-block textarea')?.value, '## Titre\n\nle mien');
 }
 

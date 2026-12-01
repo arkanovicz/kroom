@@ -14,6 +14,7 @@ import io.ktor.server.routing.*
  * - store.js - minimal Redux-like state management
  * - keys.js - a page's keys, one owner each (`window.kroomKeys`)
  * - markdown.js, markdown.css - the markdown toolbar
+ * - diff.js - two texts compared by words (`window.kroomDiff`)
  * - i18n.js - `t(en, vars)`, a hand-written script's text translated
  * - text.css - the parts of a text written by several
  *
@@ -108,6 +109,10 @@ object KroomAssets {
     /** Script tags for markdown.js, the markdown toolbar (after domhelper.js), keys.js first: its shortcuts are registered there */
     fun markdownScript(prefix: String = "") = keysScript(prefix) + "\n" +
         """<script src="${prefix.trimEnd('/')}/js/kroom/markdown.js?v=$VERSION"></script>"""
+
+    /** Script tags for diff.js, two texts compared by words, its library first */
+    fun diffScript(prefix: String = "") = """<script src="${prefix.trimEnd('/')}/lib/diff-match-patch/diff_match_patch.js?v=$VERSION"></script>""" + "\n" +
+        """<script src="${prefix.trimEnd('/')}/js/kroom/diff.js?v=$VERSION"></script>"""
 
     /** Script tag for i18n.js, `t(en, vars)` for hand-written scripts */
     fun i18nScript(prefix: String = "") = """<script src="${prefix.trimEnd('/')}/js/kroom/i18n.js?v=$VERSION"></script>"""

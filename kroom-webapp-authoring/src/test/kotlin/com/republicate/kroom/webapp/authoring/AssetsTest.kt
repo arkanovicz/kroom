@@ -26,6 +26,7 @@ class AssetsTest {
         "/js/kroom/markdown.js" to ContentType.Application.JavaScript,
         "/css/kroom/markdown.css" to ContentType.Text.CSS,
         "/css/authoring.css" to ContentType.Text.CSS,
+        "/js/kroom/diff.js" to ContentType.Application.JavaScript,
         "/lib/diff-match-patch/diff_match_patch.js" to ContentType.Application.JavaScript
     )
 

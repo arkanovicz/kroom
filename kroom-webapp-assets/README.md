@@ -15,6 +15,7 @@ fun Application.module() {
 | `keys.js` | keyboard shortcuts |
 | `i18n.js` | [translated scripts](../kroom-webapp-l10n/README.md#scripts) |
 | `markdown.js` | a markdown toolbar for a textarea |
+| `diff.js` | two texts compared |
 | `editor.js` | [a text several people write](../kroom-markdown-editor/README.md) |
 | `push.js` | push notifications |
 | `sse.js`, `intents.js`, `store.js` | a room's page in plain JavaScript, without [kroom-client](../kroom-client/README.md) |
@@ -76,6 +77,15 @@ An owner, its keys, where they work, what they do. `off()` takes them back.
 Two owners of one key in one place is an error, at registration. An inner place may take a key from an outer one that
 says `{ yields: true }`, and a handler answering `false` passes the key outwards. `Mod` is Ctrl, or Cmd. `kroomKeys.list()`
 tells who holds what.
+
+## diff.js
+
+```js
+element.replaceChildren(kroomDiff(['Dear all,', 'We meet on Monday.'], ['Dear all,', 'We meet on Tuesday.']))
+```
+
+Each text is an array of paragraphs. The result has a `<p>` per paragraph, with what went in `<del>` and what came in
+`<ins>`. A paragraph rewritten is compared word by word. Its tags are `KroomAssets.diffScript()`.
 
 ## markdown.js
 

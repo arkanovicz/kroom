@@ -1,5 +1,5 @@
 // authoring.js - in-place editing of kroom content blocks
-// Part of kroom-webapp-authoring. Needs domhelper.js, api.js, markdown.js (kroom-webapp-assets) and lib/diff-match-patch.
+// Part of kroom-webapp-authoring. Needs domhelper.js, api.js, markdown.js and diff.js (kroom-webapp-assets).
 //
 // The wrapper template ships only the block and its edit button; every piece of editor markup below is
 // built here, so a visitor who cannot edit downloads nothing of it.
@@ -204,21 +204,6 @@
 
     // --- diff ------------------------------------------------------------------------------------
 
-    /** Two texts, side by side: what the left lacks, what the right adds, the rest shared. */
-    function diffPanes(leftPane, rightPane, left, right) {
-        const dmp = new diff_match_patch();
-        const diffs = dmp.diff_main(left, right);
-        dmp.diff_cleanupSemantic(diffs);
-        leftPane.clear();
-        rightPane.clear();
-        // a diff is array-LIKE (diff_match_patch.Diff), not iterable: read it by index, never destructure
-        diffs.forEach(diff => {
-            const op = diff[0], text = diff[1];
-            if (op >= 0) rightPane.appendChild(element('span', op > 0 ? 'diff-insert' : 'diff-equal', text));
-            if (op <= 0) leftPane.appendChild(element('span', op < 0 ? 'diff-delete' : 'diff-equal', text));
-        });
-    }
-
     function dialog(title) {
         const dlg = element('dialog', 'kroom-dialog');
         const article = dlg.appendChild(element('article'));
@@ -258,9 +243,12 @@
         const rightCol = columns.appendChild(element('section'));
         leftCol.appendChild(element('h6', null, leftTitle));
         rightCol.appendChild(element('h6', null, rightTitle));
-        const leftPre = leftCol.appendChild(element('pre'));
-        const rightPre = rightCol.appendChild(element('pre'));
-        diffPanes(leftPre, rightPre, left, right);
+        const leftPre = leftCol.appendChild(element('pre', 'kroom-diff-left'));
+        const rightPre = rightCol.appendChild(element('pre', 'kroom-diff-right'));
+        // whole texts, their blank lines kept; each pane hides what is the other's
+        const compared = kroomDiff([left], [right]).firstChild;
+        leftPre.append(...compared.cloneNode(true).childNodes);
+        rightPre.append(...compared.childNodes);
         pane.appendChild(columns);
     }
 

@@ -61,6 +61,7 @@ All notable changes to kroom will be documented in this file.
 
 #### kroom-webapp-assets
 - `editor.js`, `editor.css` and `text.css`, the editor of a text written by several people
+- `diff.js`, two texts compared
 
 ### Changed
 
