@@ -47,6 +47,7 @@ class Writer(
     private var leaving = false                     // its release is asked
     private var quiet = false                       // not touched since its rest was asked
     private var timer: Int? = null
+    private var opening = false                     // a part asked by the page itself, not by its reader
     private var landing: Boolean? = null            // a part reached by a key: its caret at its start (true) or its end, once taken
 
     init {
@@ -83,7 +84,10 @@ class Writer(
         area = now
         part = id
         if (!rest.isNullOrEmpty()) now.value = rest
-        now.focus()
+        val opened = opening
+        opening = false
+        if (opened && fielded()) return leave()   // a field was reached while the part was on its way
+        if (opened) now.asDynamic().focus(js("({preventScroll: true})")) else now.focus()
         val caret = if (landing == true) 0 else now.value.length
         landing = null
         now.setSelectionRange(caret, caret)
@@ -136,6 +140,19 @@ class Writer(
             landing = null
             (root.querySelector("[data-kroom-ids=\"$id\"]") as? HTMLElement)?.let { it.focus(); glow(it) }
         }
+    }
+
+    /** An empty text opens for writing: [part], its only one, is taken without a scroll, unless the reader is in a field. */
+    internal fun open(part: String) {
+        if (fielded()) return
+        opening = true
+        post("take", Json.Object("ids" to Json.Array(part))).catch<Unit> { opening = false }
+    }
+
+    /** Whether the focus is in a field out of the text. */
+    private fun fielded(): Boolean {
+        val at = document.activeElement as? HTMLElement ?: return false
+        return !root.contains(at) && (at.matches("input, textarea, select") || at.isContentEditable)
     }
 
     /** A character typed: on a part someone else holds, focused, its border glows; false anywhere else. */
@@ -274,13 +291,22 @@ class Writer(
  * A text's region: [template] merged under [root], the part this tab holds typed in through a [Writer], the region's
  * triggers posting in the writer's turn. The page memory is a [TextPage] unless the page has one of its own. With
  * kroom-webapp-assets' keys.js (`window.kroomKeys`), the arrows and the page keys move the writer, the focus in [root],
- * Enter takes an idle part that has it, and a character typed on a part someone else holds makes it glow.
+ * Enter takes an idle part that has it, and a character typed on a part someone else holds makes it glow. With
+ * `data-begin` on [root], a text the first snapshot shows empty, and nobody's, opens for writing.
  */
 fun <S : TextState> Room<S>.write(template: String, root: Element, idle: Int = 5000): Writer {
     if (page == null) page = TextPage(this, js("api").tabId() as String?)   // api.js owns the tab id
     val writer = Writer(root, { type, payload -> act(type, payload) }, idle, state.cut)
     attach(template, root) { type, payload -> writer.post(type, payload) }
-    react { _, _ -> writer.merged() }
+    var first = true
+    react { name, _ ->
+        writer.merged()
+        if (name == "state" && first) {
+            first = false
+            val only = state.parts.singleOrNull()
+            if (root.hasAttribute("data-begin") && me != null && only != null && only.free && only.text.isBlank()) writer.open(only.id)
+        }
+    }
     val keys = window.asDynamic().kroomKeys
     if (keys != null) {
         for ((key, up, byPage) in MOVES) keys.on(OWNER, key, root, { _: dynamic -> writer.move(up, byPage) })

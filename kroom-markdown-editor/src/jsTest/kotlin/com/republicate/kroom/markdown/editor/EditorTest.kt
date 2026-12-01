@@ -99,6 +99,78 @@ class EditorTest {
         frame.remove()
     }
 
+    /** A text's frame, `data-begin` on its text or not, and what its page asks. */
+    private class Blank(begin: Boolean = true) {
+        val asked = ArrayList<String>()
+        val frame = (document.createElement("section") as HTMLElement).also { document.body!!.appendChild(it) }
+        val room: Room<TextState>
+        init {
+            (document.activeElement as? HTMLElement)?.blur()
+            val api: dynamic = js("({base: '/api/', tabId: function() { return 't1'; }})")
+            api.act = { _: String, type: String, payload: dynamic ->
+                asked += type + JSON.stringify(payload.unsafeCast<Any>())
+                Promise.resolve<Any>(Unit)
+            }
+            window.asDynamic().api = api
+            frame.innerHTML = """<div class="kroom-text"${if (begin) " data-begin" else ""}></div>"""
+            val engine = VelocityEngine(null, Config(informalNavigation = true)).apply { addResourceLoader("stock", StockResourceLoader(VelocityTemplates::resolve)) }
+            room = Room("blank", TextState(), TextEvents(), engine)
+            room.edit(frame)
+        }
+        fun snapshot(part: String = """{"id":"1","text":""}""", me: String = ""","me":{"id":"a","name":"Alice"}""") { room.frame("state", """{"parts":[$part],"last":1$me}""") }
+        fun taken() { room.frame("take", """{"ids":["1"],"user":"a","client":"t1"}""") }
+        val area get() = frame.querySelector("textarea[data-kroom-part]") as HTMLElement?
+        fun field() = (document.createElement("input") as HTMLElement).also { frame.appendChild(it); it.focus() }
+    }
+
+    private val took = listOf("take{\"ids\":[\"1\"]}")
+
+    @Test fun anEmptyTextOpensForWritingOnceWithoutAScroll(): Promise<Unit> {
+        val page = Blank()
+        (document.createElement("div") as HTMLElement).also { it.style.height = "5000px"; page.frame.prepend(it) }
+        window.scrollTo(0.0, 0.0)
+        page.snapshot()
+        return tick().then {
+            assertEquals(took, page.asked)
+            page.taken()
+            assertSame(page.area, document.activeElement)
+            assertEquals(0.0, window.scrollY)
+            page.room.frame("release", """{"id":"1"}""")
+            page.snapshot()                                              // a reconnect, or a text emptied
+        }.then { tick() }.unsafeCast<Promise<Unit>>().then {
+            assertTrue(page.asked.count { it in took } == 1, page.asked.toString())
+            page.frame.remove()
+        }
+    }
+
+    @Test fun nothingOpensUnaskedOnATextBegunHeldOrIdleNorForAGuestNorFromAField(): Promise<Unit> {
+        val pages = listOf<Pair<String, () -> Blank>>(
+            "no data-begin" to { Blank(begin = false).also { it.snapshot() } },
+            "a text begun" to { Blank().also { it.snapshot("""{"id":"1","text":"One."}"""); it.snapshot() } },
+            "held" to { Blank().also { it.snapshot("""{"id":"1","text":"","holder":"b","client":"t9"}""") } },
+            "idle" to { Blank().also { it.snapshot("""{"id":"1","text":"","holder":"b","client":"t9","idle":true}""") } },
+            "a guest" to { Blank().also { it.snapshot(me = "") } },
+            "from a field" to { Blank().also { it.field(); it.snapshot() } },
+        )
+        return pages.fold(Promise.resolve(Unit)) { p, (name, open) ->
+            p.then { open() }.then { page -> tick().then { assertEquals(emptyList(), page.asked, name); page.frame.remove() } }.unsafeCast<Promise<Unit>>()
+        }
+    }
+
+    @Test fun aFieldReachedBeforeThePartComesKeepsTheFocusAndThePartIsGivenBack(): Promise<Unit> {
+        val page = Blank()
+        lateinit var field: HTMLElement
+        page.snapshot()
+        return tick().then {
+            field = page.field()
+            page.taken()
+        }.then { tick() }.unsafeCast<Promise<Unit>>().then { tick() }.unsafeCast<Promise<Unit>>().then {
+            assertSame(field, document.activeElement)
+            assertEquals("release{\"id\":\"1\"}", page.asked.last())
+            page.frame.remove()
+        }
+    }
+
     @Test fun aLinkedModuleRunsNoEntry() {
         assertEquals(undefined, window.asDynamic().kroomEditor)        // the bundle's main is the bundle's
     }

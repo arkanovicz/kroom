@@ -27,8 +27,10 @@ Its state gives the text back (`state.text`). Storing it is up to you, in the ro
 </section>
 ```
 
-Only `.kroom-text` is required. `data-placeholder` shows while the text is empty. `data-preview` is an address of yours
-that answers the text as html. The tags, in this order, come from [kroom-webapp-assets](../kroom-webapp-assets/README.md):
+Only `.kroom-text` is required. `data-placeholder` shows while the text is empty. With `data-begin` beside it, an empty
+text opens for writing as the page loads, unless someone is in it or the reader is in another field. `data-preview` is an
+address of yours that answers the text as html. The tags, in this order, come from
+[kroom-webapp-assets](../kroom-webapp-assets/README.md):
 
 ```kotlin
 fun tags() = listOf(
