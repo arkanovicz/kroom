@@ -21,7 +21,7 @@ import kotlin.js.Promise
  * `data-kroom-intent-of`. Call sites hold no code. A trigger is told from the others by its selector — its intent and
  * its `data-kroom-*` fields — so two triggers of one intent with different fields (a vote per line) run independently
  * while a second click on the same one is swallowed. Triggers inside a region may be rebuilt by a merge while their
- * POST runs: they are found again by selector when the reply comes.
+ * POST runs: they are found again by selector when the reply comes. A reason goes with its trigger.
  */
 class Intents(private val root: Element, private val events: RoomEvents, private val act: (String, Json.Object) -> Promise<dynamic>) {
     private val pending = HashSet<String>()
@@ -40,8 +40,8 @@ class Intents(private val root: Element, private val events: RoomEvents, private
             busy(el, true)
             clearReason(trigger)
             act(intent, payload(intent, el)).then<Unit>(
-                onFulfilled = { settle(trigger, null); formOf(el)?.reset() },
-                onRejected = { err -> settle(trigger, Refusal(err)) })
+                onFulfilled = { settle(el, trigger, null); formOf(el)?.reset() },
+                onRejected = { err -> settle(el, trigger, Refusal(err)) })
         })
     }
 
@@ -71,8 +71,9 @@ class Intents(private val root: Element, private val events: RoomEvents, private
 
     private fun camel(s: String) = s.split('-').mapIndexed { i, p -> if (i == 0) p else p.replaceFirstChar { it.uppercase() } }.joinToString("")
 
-    private fun settle(trigger: String, reason: Refusal?) {
+    private fun settle(el: HTMLElement, trigger: String, reason: Refusal?) {
         pending -= trigger
+        busy(el, false)   // a merge may have kept it, a trigger no more
         triggers(trigger).forEach { busy(it, false) }
         if (reason != null) showReason(trigger, reason) else clearReason(trigger)
     }
@@ -90,6 +91,11 @@ class Intents(private val root: Element, private val events: RoomEvents, private
     private fun busy(el: HTMLElement, on: Boolean) {
         if (on) { el.setAttribute("aria-busy", "true"); el.setAttribute("disabled", "") }
         else { el.removeAttribute("aria-busy"); el.removeAttribute("disabled") }
+    }
+
+    /** After a merge: a reason whose trigger is gone goes. */
+    internal fun merged() = root.querySelectorAll("[$attribute-reason]").asList().forEach {
+        if (triggers((it as Element).getAttribute("$attribute-reason")!!).isEmpty()) it.remove()
     }
 
     private fun clearReason(trigger: String) =

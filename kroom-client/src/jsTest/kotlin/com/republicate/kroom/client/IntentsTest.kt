@@ -121,6 +121,32 @@ class IntentsTest {
         }
     }
 
+    /** A region's merge may keep the element and take the trigger from it: it is freed all the same, and a reason it has is gone. */
+    @Test fun anElementKeptThatIsNoTriggerAnyMoreIsFreeAndKeepsNoReason(): Promise<Unit> {
+        val root = document.createElement("div") as HTMLElement
+        root.innerHTML = """<p id="a" data-kroom-intent="vote" data-kroom-seq="3">a</p><p id="b" data-kroom-intent="vote" data-kroom-seq="7">b</p>"""
+        document.body!!.appendChild(root)
+        val refuse = ArrayList<(Throwable) -> Unit>()
+        val intents = Intents(root, Events) { _, _ -> Promise { _, reject -> refuse += reject } }
+        fun refused() = js("({data: {reason: 'closed'}})").unsafeCast<Throwable>()
+        val a = root.querySelector("#a") as HTMLElement
+        val b = root.querySelector("#b") as HTMLElement
+        a.click(); b.click()
+        a.removeAttribute("data-kroom-intent")       // the frame first
+        intents.merged()
+        refuse[0](refused()); refuse[1](refused())
+        return Promise.resolve(Unit).then { }.then {
+            assertFalse(a.hasAttribute("aria-busy") || a.hasAttribute("disabled"))
+            assertNull(root.querySelector("#a + .intent-reason"))
+            intents.merged()
+            assertNotNull(root.querySelector("#b + .intent-reason"), "a merge that leaves the trigger leaves its reason")
+            b.removeAttribute("data-kroom-intent")   // the reply first
+            intents.merged()
+            assertNull(root.querySelector(".intent-reason"))
+            root.remove()
+        }
+    }
+
     @Test fun aCancelNamesWhatItWithdraws() {
         val (root, posted) = page("""<button data-kroom-intent="cancel" data-kroom-intent-of="say">Cancel</button>""")
         click(root, "button")
