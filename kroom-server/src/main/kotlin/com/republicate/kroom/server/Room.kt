@@ -172,7 +172,6 @@ abstract class Room<S : Any>(val id: String, val events: RoomEvents = RoomEvents
                 if (idleEpoch.get() == epoch && empty && shouldCloseWhenEmpty()) {
                     logger.info("Room '$id' idle for {} ms: closing", idleTimeout)
                     stop()
-                    Rooms.forget(this@Room)
                 }
             }
         }
@@ -205,6 +204,7 @@ abstract class Room<S : Any>(val id: String, val events: RoomEvents = RoomEvents
         users.values.forEach { it.connectionsByRoom.remove(id) }
         actors.clear(); spectators.clear(); users.clear(); lost.clear(); drops.clear()
         writer.close()
+        Rooms.forget(this)
         lobby?.release(this)
         logger.info("Room '$id' stopped")
     }

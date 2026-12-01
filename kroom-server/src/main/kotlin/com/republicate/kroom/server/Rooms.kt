@@ -9,7 +9,7 @@ import kotlin.coroutines.CoroutineContext
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
 
-/** The process's rooms by id: registered by the host, or built on first use and forgotten once closed. */
+/** The process's running rooms by id: registered by the host, or built on first use; one that stops is forgotten. */
 object Rooms {
     private val logger = LoggerFactory.getLogger("kroom.rooms")
     private val rooms = ConcurrentHashMap<String, Room<*>>()
@@ -28,7 +28,7 @@ object Rooms {
      * Get a room by ID
      */
     @Suppress("UNCHECKED_CAST")
-    fun <S : Any> get(id: String): Room<S>? = rooms[id] as? Room<S>
+    fun <S : Any> get(id: String): Room<S>? = live(id) as? Room<S>
 
     private val building = Mutex()
 
@@ -69,7 +69,7 @@ object Rooms {
 
     private fun live(id: String): Room<*>? = rooms[id]?.takeIf { it.running }
 
-    /** A room that closed itself: forgotten, unless another already took its id. */
+    /** A room that stopped: forgotten, unless another already took its id. */
     internal fun forget(room: Room<*>) {
         if (rooms.remove(room.id, room)) logger.info("Room '${room.id}' forgotten")
     }
@@ -87,22 +87,22 @@ object Rooms {
     /**
      * List all room IDs
      */
-    fun listIds(): List<String> = rooms.keys().toList()
+    fun listIds(): List<String> = listRooms().map { it.id }
 
     /**
      * List all rooms
      */
-    fun listRooms(): List<Room<*>> = rooms.values.toList()
+    fun listRooms(): List<Room<*>> = rooms.values.filter { it.running }
 
     /**
      * Get room count
      */
-    fun count(): Int = rooms.size
+    fun count(): Int = rooms.values.count { it.running }
 
     /**
      * Check if room exists
      */
-    fun exists(id: String): Boolean = rooms.containsKey(id)
+    fun exists(id: String): Boolean = live(id) != null
 
     /**
      * Shutdown all rooms

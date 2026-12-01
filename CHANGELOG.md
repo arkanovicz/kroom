@@ -92,6 +92,7 @@ All notable changes to kroom will be documented in this file.
 - `Table`: a player's first state did not say their seat
 - `Table`: spectators were given a seat
 - `Table`: `onSpectatorLeft` was gone
+- `Rooms`: a stopped room was still there
 
 #### kroom-webapp-velocity
 - `templatePath` ignored in production

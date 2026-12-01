@@ -9,9 +9,9 @@ import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
 
-/** Pins rooms on demand: built once under the lock, closed once idle, forgotten, built anew. */
+/** Pins rooms on demand: built once under the lock, closed once idle, forgotten, built anew; a room stopped is nowhere in the index. */
 class RoomsTest {
-    private var n = 0
+    private companion object { var n = 0 }   // an instance per test, one index
 
     private class Quick(id: String) : Room<Json.MutableObject>(id) {
         override var state = Json.MutableObject()
@@ -59,6 +59,49 @@ class RoomsTest {
         assertTrue(room.running)            // 130 ms after the first leave, 60 after the last
         gone(room)
         assertFalse(Rooms.exists(id))
+    }
+
+    private fun assertAbsent(room: Room<*>) {
+        assertNull(Rooms.get<Json.MutableObject>(room.id))
+        assertFalse(Rooms.exists(room.id))
+        assertFalse(room.id in Rooms.listIds())
+        assertFalse(room in Rooms.listRooms())
+    }
+
+    @Test fun `a room its host stops is forgotten`() = runBlocking {
+        val id = "lobby-${n++}"
+        val registered = Rooms.register(Quick("lobby-${n++}"))
+        val built = Rooms.getOrCreate(id) { Quick(it) }!!
+        for (room in listOf(registered, built)) {
+            room.stop()
+            assertAbsent(room)
+            assertNull(Rooms.remove(room.id))
+            room.stop()   // again: nothing
+        }
+        val anew = Rooms.getOrCreate(id) { Quick(it) }!!
+        built.stop()
+        assertTrue(Rooms.get<Json.MutableObject>(id) === anew)
+        anew.stop()
+    }
+
+    @Test fun `a room stopped leaves the one that took its id`() {
+        val id = "lobby-${n++}"
+        val old = Rooms.register(Quick(id))
+        val heir = Rooms.register(Quick(id))
+        old.stop()
+        assertTrue(Rooms.get<Json.MutableObject>(id) === heir)
+        assertTrue(Rooms.exists(id))
+        heir.stop()
+        assertAbsent(heir)
+    }
+
+    @Test fun `a room stopped and not yet forgotten is answered by nothing`() {
+        val before = Rooms.count()
+        val room = Quick("lobby-${n++}").also { it.stop() }
+        Rooms.register(room)   // the index as it is between the stop and the forgetting
+        assertAbsent(room)
+        assertEquals(before, Rooms.count())
+        Rooms.remove(room.id)
     }
 
     @Test fun `a room the host built lives with the app`() = runBlocking {
