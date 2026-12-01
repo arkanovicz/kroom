@@ -2,7 +2,7 @@
    dim while this tab holds no part; the preview's button), and the preview beside the text when there is room,
    under it otherwise */
 .kroom-editor-bar { display: flex; align-items: center; gap: .5rem; margin-bottom: .75rem; padding-bottom: .5rem; border-bottom: 1px solid var(--pico-muted-border-color, #ddd); }
-.kroom-editor-bar .kroom-format { flex: 1; }
+.kroom-editor-bar .kroom-format { flex: 1; flex-wrap: wrap; }
 .kroom-editor:not([data-writing]) .kroom-format { opacity: .35; pointer-events: none; }
 .kroom-editor-preview-toggle { width: auto; margin: 0; padding: .2rem .75rem; font-size: .85rem; }
 .kroom-editor-preview-toggle[aria-pressed="true"] { background: var(--pico-primary, #06c); border-color: var(--pico-primary, #06c); color: #fff; }
