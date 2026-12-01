@@ -17,8 +17,9 @@ import kotlin.js.Promise
  * The part this tab holds, as it is typed in. The region shows that part as a `textarea[data-kroom-part]` (the
  * part's id) once the `take` is folded; from there this posts what the text says (`write`, the caret with it), a
  * `take {after}` when a paragraph is begun (a line left blank, then more: the part held is left to what came
- * before, the rest goes on in the part born), and a `release` when the tab leaves the textarea or stays [idle] ms
- * without touching it.
+ * before, what follows goes on in the part born), a `rest` when the tab stays [idle] ms without touching it (the
+ * part may then be taken by anyone; a touch says the text again, which reserves it), and a `release` when the tab
+ * leaves the textarea.
  *
  * One tab says one thing at a time: a text's intents leave in the order they were made, each after the reply to
  * the one before, and a `write` says the text as it is when it leaves — the region's own triggers (a click that
@@ -44,21 +45,22 @@ class Writer(
     private var said: String? = null                // what the room was last told of it
     private var begun: Int? = null                  // a paragraph was begun: where, in the textarea, what goes on in it starts
     private var leaving = false                     // its release is asked
+    private var quiet = false                       // not touched since its rest was asked
     private var timer: Int? = null
     private var landing: Boolean? = null            // a part reached by a key: its caret at its start (true) or its end, once taken
 
     init {
         root.addEventListener("input", { e ->
             held(e.target)?.let { area ->
-                arm()
+                touched()
                 if (leaving || begun != null) return@let
                 if (e.asDynamic().inputType == "insertLineBreak" && begins(area)) begin(area) else tell()
             }
         })
-        for (type in listOf("keyup", "mouseup")) root.addEventListener(type, { e -> held(e.target)?.let { arm(); if (!leaving && begun == null) tell() } })
+        for (type in listOf("keyup", "mouseup")) root.addEventListener(type, { e -> held(e.target)?.let { touched(); if (!leaving && begun == null) tell() } })
         // a part someone else holds: no take to ask, the click focuses it and it glows, as a key does
         root.addEventListener("click", { e ->
-            ((e.target as? Element)?.closest("[data-holder]") as? HTMLElement)?.takeIf { it.parentElement === root }?.let(::glow)
+            ((e.target as? Element)?.closest(HELD) as? HTMLElement)?.takeIf { it.parentElement === root }?.let(::glow)
         })
         // once the event settled: a focus gone elsewhere, not a textarea being rebuilt
         root.addEventListener("focusout", { e -> held(e.target)?.let { area -> window.setTimeout({ if (area === this.area && document.activeElement !== area) leave() }, 0) } })
@@ -68,7 +70,13 @@ class Writer(
     fun merged() {
         val now = root.querySelector("textarea[data-kroom-part]") as? HTMLTextAreaElement
         val id = now?.getAttribute("data-kroom-part")
-        if (now == null || id == null) return forget()   // given back, or lost: what was not said is dropped
+        if (now == null || id == null) {   // given back, or taken by someone else: what was not said is dropped
+            val lost = part?.takeIf { !leaving }?.let { root.querySelector("[data-kroom-ids=\"$it\"][data-holder]") as? HTMLElement }
+            forget()
+            // the focus went with the textarea: in the part still, so that a key is seen to do nothing
+            if (lost != null && document.activeElement.let { it == null || it === document.body }) lost.asDynamic().focus(js("({preventScroll: true})"))
+            return
+        }
         if (now === area && id == part) return
         val rest = begun?.let { area?.value?.drop(it)?.trimStart('\n') }
         forget()
@@ -85,7 +93,7 @@ class Writer(
 
     /** An intent of this text's, in its turn: after what this tab already said, the text as typed first. */
     fun post(type: String, payload: Json.Object): Promise<dynamic> = Promise { resolve, reject ->
-        steps += Step("write", ::text)
+        steps += write()
         steps += Step(type, { payload }, resolve, { reject(it.unsafeCast<Throwable>()) })
         run()
     }
@@ -94,8 +102,8 @@ class Writer(
      * A key moving the writer to the part before ([up]) or after, by a line or a [page]. In the part held, a line
      * moves from its first (last) line as laid out, a page puts the caret at its start (end) first; from a part
      * shown, either moves on. The part reached is taken, the caret at its end going up, at its start going down;
-     * the take refused (held, or the room's check), that part gets the focus and this tab writes no more. False
-     * when the key is not the writer's: the caret has a line to go, or there is no part there.
+     * the take refused (held, or the room's check), that part gets the focus and this tab writes no more: an idle
+     * one too, not asked for in passing ([enter] takes it). False when the key is not the writer's: the caret has a line to go, or there is no part there.
      */
     fun move(up: Boolean, page: Boolean): Boolean {
         val at = document.activeElement ?: return false
@@ -110,12 +118,24 @@ class Writer(
         var to = if (up) from.previousElementSibling else from.nextElementSibling
         while (to != null && !to.matches(PART)) to = if (up) to.previousElementSibling else to.nextElementSibling
         val id = to?.getAttribute("data-kroom-ids") ?: return false
+        if (to.hasAttribute(IDLE)) { (to as HTMLElement).focus(); return true }
         landing = !up
+        take(id)
+        return true
+    }
+
+    /** Enter on an idle part, focused: it is taken; false anywhere else. */
+    fun enter(): Boolean {
+        val at = document.activeElement?.takeIf { it.parentElement === root && it.hasAttribute(IDLE) } ?: return false
+        take(at.getAttribute("data-kroom-ids") ?: return false)
+        return true
+    }
+
+    private fun take(id: String) {
         post("take", Json.Object("ids" to Json.Array(id))).catch<Unit> {
             landing = null
             (root.querySelector("[data-kroom-ids=\"$id\"]") as? HTMLElement)?.let { it.focus(); glow(it) }
         }
-        return true
     }
 
     /** A character typed: on a part someone else holds, focused, its border glows; false anywhere else. */
@@ -131,14 +151,33 @@ class Writer(
         val id = part ?: return
         if (leaving) return
         leaving = true
-        steps += Step("write", ::text)
+        steps += write()
         steps += Step("release", { Json.Object("id" to id) })
         run()
     }
 
     private fun tell() {
-        if (steps.none { it.type == "write" }) steps += Step("write", ::text)
+        if (steps.none { it.type == "write" }) steps += write()
         run()
+    }
+
+    /** What the part says, when it was not said; refused, it is still to say. */
+    private fun write(refused: () -> Unit = {}) = Step("write", ::text, failed = { said = null; refused() })
+
+    /** The tab stops writing: anyone may take its part, which says all it has to say; a touch meanwhile, and nothing is asked. */
+    private fun rest() {
+        val id = part ?: return
+        if (leaving || begun != null) return
+        quiet = true
+        steps += write()
+        steps += Step("rest", { if (quiet && part == id && !leaving) Json.Object("id" to id) else null }, failed = { if (quiet && part == id) arm() })
+        run()
+    }
+
+    /** The holder is at it: the wait starts over, and a part that rested is reserved again by what is said next. */
+    private fun touched() {
+        if (quiet) { quiet = false; said = null }
+        arm()
     }
 
     private fun run() {
@@ -172,8 +211,9 @@ class Writer(
     private fun begin(area: HTMLTextAreaElement) {
         val id = part ?: return
         begun = area.selectionStart ?: return
-        steps += Step("write", ::text)
-        steps += Step("take", { Json.Object("after" to id) }, failed = { begun = null; tell() })   // not born: the text goes on where it is
+        var refused = false   // the part is someone else's now: no paragraph to begin after it
+        steps += write { refused = true; begun = null; tell() }
+        steps += Step("take", { if (refused || part != id) null else Json.Object("after" to id) }, failed = { begun = null; tell() })   // not born: the text goes on where it is
         run()
     }
 
@@ -210,16 +250,18 @@ class Writer(
 
     private fun arm() {
         timer?.let { window.clearTimeout(it) }
-        timer = if (idle > 0 && part != null) window.setTimeout({ leave() }, idle) else null
+        timer = if (idle > 0 && part != null) window.setTimeout({ rest() }, idle) else null
     }
 
     private fun forget() {
         timer?.let { window.clearTimeout(it) }
-        timer = null; area = null; part = null; said = null; begun = null; leaving = false
+        timer = null; area = null; part = null; said = null; begun = null; leaving = false; quiet = false
     }
 
     private companion object {
         const val PART = "[data-kroom-part], [data-kroom-ids]"
+        const val IDLE = "data-idle"
+        const val HELD = "[data-holder]:not([$IDLE])"
         const val REFUSED = "data-kroom-refused"
         /** What lays a textarea's text out, copied to measure it. */
         val LAYOUT = listOf("font-family", "font-size", "font-weight", "font-style", "font-variant", "letter-spacing", "word-spacing",
@@ -232,7 +274,7 @@ class Writer(
  * A text's region: [template] merged under [root], the part this tab holds typed in through a [Writer], the region's
  * triggers posting in the writer's turn. The page memory is a [TextPage] unless the page has one of its own. With
  * kroom-webapp-assets' keys.js (`window.kroomKeys`), the arrows and the page keys move the writer, the focus in [root],
- * and a character typed on a part someone else holds makes it glow.
+ * Enter takes an idle part that has it, and a character typed on a part someone else holds makes it glow.
  */
 fun <S : TextState> Room<S>.write(template: String, root: Element, idle: Int = 5000): Writer {
     if (page == null) page = TextPage(this, js("api").tabId() as String?)   // api.js owns the tab id
@@ -242,6 +284,7 @@ fun <S : TextState> Room<S>.write(template: String, root: Element, idle: Int = 5
     val keys = window.asDynamic().kroomKeys
     if (keys != null) {
         for ((key, up, byPage) in MOVES) keys.on(OWNER, key, root, { _: dynamic -> writer.move(up, byPage) })
+        keys.on(OWNER, "Enter", root, { _: dynamic -> writer.enter() })
         keys.on(OWNER, "Char", root, { _: dynamic -> writer.typed() })
     }
     return writer

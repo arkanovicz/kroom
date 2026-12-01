@@ -11,7 +11,7 @@ val room = LogicRoom("proposal", TextState("First paragraph.\n\nSecond one."), T
 ```
 
 Its state gives the text back (`state.text`). Storing it is up to you, in the room's
-[`persist`](../kroom-server/README.md#storing).
+[`persist`](../kroom-server/README.md#storing), at each `Release` and each `Rest`.
 
 ## In the page
 
@@ -46,7 +46,10 @@ fun open(room: Room<TextState>, frame: Element) { room.edit(frame, preview = "/a
 ## How it writes
 
 A click on a paragraph takes it. Others see it follow, and cannot take it. A blank line begins another paragraph. Leaving
-it, or five idle seconds, gives it back. The arrows and `PageUp` / `PageDown` go from one paragraph to the next.
+it gives it back. The arrows and `PageUp` / `PageDown` go from one paragraph to the next.
+
+After five idle seconds a paragraph stays its writer's, and anyone may take it, by a click or by `Enter` once it has the
+focus. Its writer has only to go on to keep it. What they type as it is taken is lost.
 
 On the wire:
 
@@ -55,6 +58,7 @@ On the wire:
 | `take {ids}` | write in these paragraphs, which become one |
 | `take {after}` | begin one after that one |
 | `write {id, text, caret}` | its text, whole |
+| `rest {id}` | idle: theirs still, anyone's to take until their next `write` |
 | `release {id}` | give it back, cut at its blank lines |
 
 ## Who may write

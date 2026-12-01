@@ -37,7 +37,7 @@ class EditorTest {
         val room = Room("draft", TextState(), TextEvents(), engine)
         room.edit(frame, "/api/draft/html")
 
-        assertEquals(listOf("ArrowUp", "ArrowDown", "PageUp", "PageDown", "Char", "Mod+…").map { "kroom-markdown-editor kroom-text $it" },
+        assertEquals(listOf("ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter", "Char", "Mod+…").map { "kroom-markdown-editor kroom-text $it" },
             (js("window.claimed") as Array<String>).toList())   // the writer's keys, then the shortcuts, the focus in the text
         js("delete window.kroomKeys")
         val bar = frame.querySelector(".kroom-editor-bar")!!
@@ -51,6 +51,16 @@ class EditorTest {
         assertNotNull(area)
         assertTrue(frame.hasAttribute("data-writing"))
         assertSame(area, js("window.target()"))                         // the toolbar acts on the part held
+
+        room.frame("rest", """{"id":"1"}""")                             // idle: the bar fades, nothing else moves
+        assertSame(area, frame.querySelector(".kroom-text textarea[data-kroom-part='1']"))
+        assertSame(area, document.activeElement)
+        assertTrue(frame.hasAttribute("data-idle"))
+        assertFalse(frame.hasAttribute("data-writing"))
+        room.frame("write", """{"id":"1","text":"One.","caret":4}""")
+        assertTrue(frame.hasAttribute("data-writing"))
+        assertFalse(frame.hasAttribute("data-idle"))
+
         room.offline = true                                              // the stream down: the text says so
         assertTrue(frame.querySelector(".kroom-text")!!.hasAttribute("data-kroom-offline"))
         room.offline = false
@@ -64,6 +74,29 @@ class EditorTest {
             assertFalse(frame.hasAttribute("data-writing"))
             frame.remove()
         }
+    }
+
+    @Test fun anIdlePartOfSomeoneElseIsShownTheirsAndAClickTakesIt() {
+        js("window.api = { base: '/api/', tabId: function() { return 't1'; }, act: function(room, type, payload) { window.asked = type + JSON.stringify(payload); return Promise.resolve({}); } }; window.asked = null;")
+        val frame = (document.createElement("section") as HTMLElement).also { document.body!!.appendChild(it) }
+        frame.innerHTML = """<div class="kroom-text"></div>"""
+        val engine = VelocityEngine(null, Config(informalNavigation = true)).apply { addResourceLoader("stock", StockResourceLoader(VelocityTemplates::resolve)) }
+        val room = Room("draft2", TextState(), TextEvents(), engine)
+        room.edit(frame)
+        room.frame("state", """{"parts":[{"id":"1","text":"One.","holder":"b","client":"t9","caret":2}],"last":1,"users":{"b":{"id":"b","name":"Bob"}},"me":{"id":"a","name":"Alice"}}""")
+        val part = { frame.querySelector(".kroom-text > p") as HTMLElement }
+        part().click()
+        assertNull(js("window.asked"))
+        room.frame("rest", """{"id":"1"}""")
+        assertEquals("Bob", part().getAttribute("data-holder"))
+        assertTrue(part().hasAttribute("data-idle"))
+        assertEquals("On<i></i>e.", part().innerHTML)
+        part().click()
+        assertEquals("take{\"ids\":[\"1\"]}", js("window.asked"))
+        room.frame("write", """{"id":"1","text":"One!","caret":4}""")     // its holder is back
+        assertFalse(part().hasAttribute("data-idle"))
+        assertFalse(part().hasAttribute("data-kroom-intent"))
+        frame.remove()
     }
 
     @Test fun aLinkedModuleRunsNoEntry() {

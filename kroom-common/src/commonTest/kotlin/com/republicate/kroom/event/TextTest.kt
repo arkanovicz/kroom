@@ -29,6 +29,7 @@ class TextTest {
     private fun write(id: String, text: String) = Write(Json.MutableObject("id" to id, "text" to text))
     private fun write(id: String, text: String, caret: Int) = Write(Json.MutableObject("id" to id, "text" to text, "caret" to caret))
     private fun release(id: String) = Release(id)
+    private fun rest(id: String) = Rest(Json.MutableObject("id" to id))
 
     /** The refusal, and the state as it stood. */
     private fun TextState.refused(expected: String, actor: Actor, event: Event) {
@@ -182,6 +183,67 @@ class TextTest {
         s.reduce((logic.decide(s, a1, Leave()) as Emit<*>).events.single())             // the leave's release
         assertNull(s.parts["2"]!!.caret)
         assertTrue(s.parts.all { it.free })
+    }
+
+    @Test fun `an idle part stays its holder's uncut until a write reserves it or someone takes it`() {
+        val s = TextState("X\n\nY")
+        s.refused("not_held {\"id\":\"1\"}", a1, rest("1"))
+        s.act(a1, take("1"))
+        s.act(a1, write("1", "A\n\nB", 2))
+        s.refused("not_held {\"id\":\"1\"}", a2, rest("1"))
+        assertNull(s.act(a1, rest("1")))
+        assertEquals("""{"id":"1","text":"A\n\nB","holder":"a","client":"t1","caret":2,"idle":true}""", s.parts[0].json.toString())
+        assertEquals("A\n\nB\n\nY", s.text)                                            // what a host saves
+        s.refused("held {\"id\":\"1\"}", a1, take("1"))                               // its own
+        s.refused("held {\"id\":\"1\"}", a1, take("1", "2"))
+
+        assertNull(s.act(a1, write("1", "A\n\nB", 2)))                                 // the same words are enough
+        assertNull(s.parts[0].idle)
+        s.refused("held {\"id\":\"1\"}", b, take("1"))
+
+        s.act(a1, rest("1"))
+        assertNull(s.act(a1, release("1")))
+        assertEquals("""{"id":"1","text":"A"}""", s.parts[0].json.toString())           // released and cut as ever, no mark left
+    }
+
+    @Test fun `an idle part is handed over whole - its first holder's words refused from then on`() {
+        val s = TextState("X\n\nY\n\nZ")
+        s.act(a1, take("1"))
+        s.act(a1, write("1", "A\n\nB", 2))
+        s.act(a1, rest("1"))
+        s.act(b, take("3"))
+        assertNull(s.act(b, take("1")))
+        assertEquals("""{"id":"1","text":"A\n\nB","holder":"b","client":"t3"}""", s.parts[0].json.toString())
+        assertEquals(listOf("b/t3", null, null), holders(s))                            // what b held is given back
+        s.refused("not_held {\"id\":\"1\"}", a1, write("1", "A\n\nB C"))
+        s.refused("not_held {\"id\":\"1\"}", a1, rest("1"))
+        s.refused("not_held {\"id\":\"1\"}", a1, release("1"))
+        assertEquals(emptyList<Event>(), (logic.decide(s, a1, Leave()) as Emit<*>).events)   // a has nothing to give back
+
+        s.act(b, rest("1"))
+        assertNull(s.act(a2, take("1", "2")))                                           // with its neighbour, as one
+        assertEquals(listOf("A\n\nB\n\nY", "Z"), texts(s))
+        assertEquals(listOf("a/t2", null), holders(s))
+        s.act(a2, rest("1"))
+        assertNull(s.act(a1, take("1")))                                                // the same user's other tab
+        assertEquals(listOf("a/t1", null), holders(s))
+    }
+
+    @Test fun `an idle part left blank stays - and goes with a release or its holder's leave`() {
+        val s = TextState("A")
+        s.act(a1, take("1"))
+        s.act(a1, after("1"))
+        assertNull(s.act(a1, rest("2")))
+        assertEquals(listOf("1", "2"), ids(s))
+        s.reduce((logic.decide(s, a1, Leave()) as Emit<*>).events.single())
+        assertEquals(listOf("1"), ids(s))
+
+        s.act(a1, take("1"))
+        s.act(a1, write("1", "A\n\nB"))
+        s.act(a1, rest("1"))
+        s.reduce((logic.decide(s, a1, Leave()) as Emit<*>).events.single())             // a tab closed while idle
+        assertEquals(listOf("A", "B"), texts(s))
+        assertTrue(s.parts.all { it.free && it.idle == null })
     }
 
     @Test fun `a take of adjacent parts makes one - the first - saying what they all said`() {

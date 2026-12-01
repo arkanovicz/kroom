@@ -21,7 +21,7 @@ import velocity.templates.kroom.VelocityTemplates
  * `kroom/text.html` merged under its `.kroom-text`, the part this tab holds typed in through a [Writer]. Around it,
  * what a text does not know of: kroom-webapp-assets' markdown toolbar (`window.kroomMarkdown`, markdown.js, loaded
  * first) put at the head of its `.kroom-editor-bar` and acting on the part held, its shortcuts (through keys.js), and `data-writing`
- * on the frame while there is one; with [preview], the URL answering the text as html, its `.kroom-editor-preview`
+ * on the frame while there is one, `data-idle` instead while that one is idle; with [preview], the URL answering the text as html, its `.kroom-editor-preview`
  * pane, opened by its `.kroom-editor-preview-toggle`. Each piece is optional but the `.kroom-text`.
  */
 fun <S : TextState> Room<S>.edit(frame: Element, preview: String? = null, idle: Int = 5000): Writer {
@@ -37,7 +37,11 @@ fun <S : TextState> Room<S>.edit(frame: Element, preview: String? = null, idle: 
     val pane = preview?.let { Preview(frame, it) }
     react { name, _ ->
         // the toolbar has something to act on while this tab holds a part
-        if (held() != null) frame.setAttribute("data-writing", "") else frame.removeAttribute("data-writing")
+        val part = held()
+        val idle = part?.hasAttribute("data-idle") == true
+        fun mark(name: String, on: Boolean) { if (on) frame.setAttribute(name, "") else frame.removeAttribute(name) }
+        mark("data-writing", part != null && !idle)
+        mark("data-idle", idle)
         if (name in TEXT) pane?.follow()
     }
     return writer

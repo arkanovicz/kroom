@@ -16,6 +16,8 @@ class Part(json: Json.MutableObject = Json.MutableObject()) : JsonView(json) {
     var client by string()
     /** Where its holder is in it, for the others to see; gone with the hold. */
     var caret by int()
+    /** Its holder is there still, and writes no more: anyone may take it, until its next [Write]. */
+    var idle by bool()
 
     val free: Boolean get() = holder == null
     fun heldBy(actor: Actor): Boolean = holder == actor.id && client == actor.client
@@ -84,7 +86,9 @@ open class TextState(json: Json.MutableObject = Json.MutableObject(), val cut: (
             is Write -> parts[event.id]?.let {
                 if (it.text != event.text) it.text = event.text
                 if (it.caret != event.caret) it.caret = event.caret
+                if (it.idle != null) it.idle = null
             }
+            is Rest -> parts[event.id]?.idle = true
             is Release -> release(event.id)
             else -> {}
         }
@@ -114,6 +118,9 @@ open class TextState(json: Json.MutableObject = Json.MutableObject(), val cut: (
         }
         held.holder = take.user
         held.client = take.client
+        // an idle holder's
+        held.caret = null
+        held.idle = null
         // after the part taken is there: what was left is cut between itself and a part born after it, and goes if blank
         left?.let { release(it) }
     }
@@ -127,6 +134,7 @@ open class TextState(json: Json.MutableObject = Json.MutableObject(), val cut: (
         part.holder = null
         part.client = null
         part.caret = null
+        part.idle = null
         val text = pieces.firstOrNull() ?: ""
         if (part.text != text) part.text = text
         if (pieces.size > 1) {
@@ -139,7 +147,7 @@ open class TextState(json: Json.MutableObject = Json.MutableObject(), val cut: (
 }
 
 /**
- * A client goes there, to write: the parts [ids] as one (free, next to each other, in the text's order), or a part
+ * A client goes there, to write: the parts [ids] as one (free or idle, next to each other, in the text's order), or a part
  * born after [after] (a paragraph begun). What it held before is given back by the same frame: going from one
  * paragraph to the next is one step. The page waits for the frame: it is the take, folded, that gives it something
  * to write in. Who may write is a room's to say: its own take, a subclass, adds a check on its State (the editors,
@@ -151,14 +159,15 @@ open class Take(json: Json.MutableObject = Json.MutableObject()) : Event("take",
     var user by string().out
     var client by string().out
     init {
-        check { state: TextState, _ ->
+        check { state: TextState, actor ->
             val next = after
             val named = strings(ids)
             if ((ids == null) == (next == null) || (ids != null && named.isNullOrEmpty())) return@check Reason("invalid", Json.Object("field" to "ids"))
             if (next != null) return@check if (next in state.parts) null else Reason("gone", Json.Object("id" to next))
             val at = named!!.map { id ->
                 val part = state.parts[id] ?: return@check Reason("gone", Json.Object("id" to id))
-                if (!part.free) return@check Reason("held", state.users[part.holder!!]?.name?.let { Json.Object("id" to id, "by" to it) } ?: Json.Object("id" to id))
+                val takeable = part.free || part.idle == true && !part.heldBy(actor)
+                if (!takeable) return@check Reason("held", state.users[part.holder!!]?.name?.let { Json.Object("id" to id, "by" to it) } ?: Json.Object("id" to id))
                 state.parts.indexOf(id)
             }
             if (at.indices.any { it > 0 && at[it] != at[it - 1] + 1 }) Reason("scattered") else null
@@ -174,6 +183,12 @@ class Write(json: Json.MutableObject = Json.MutableObject()) : Event("write", js
     init { check { state: TextState, actor -> held(state, actor, id) } }
 }
 
+/** The part idle: its client's still, and anyone's to take until it writes again. What it says is said: a host saves it, as at a [Release]. */
+class Rest(json: Json.MutableObject = Json.MutableObject()) : Event("rest", json = json) {
+    val id by string().required
+    init { check { state: TextState, actor -> held(state, actor, id) } }
+}
+
 /** The part given back. Born by the logic too, when a connection's leave is heard: what a tab held does not outlive it. */
 class Release(json: Json.MutableObject = Json.MutableObject()) : Event("release", json = json) {
     constructor(id: String) : this(Json.MutableObject("id" to id))
@@ -182,10 +197,11 @@ class Release(json: Json.MutableObject = Json.MutableObject()) : Event("release"
     init { check { state: TextState, actor -> held(state, actor, id) } }
 }
 
-/** A text's alphabet: `take` (over [take], a room's own when it says who may write), `write`, `release`, beside kroom's. A room with more extends it. */
+/** A text's alphabet: `take` (over [take], a room's own when it says who may write), `write`, `rest`, `release`, beside kroom's. A room with more extends it. */
 open class TextEvents(take: (Json.MutableObject) -> Take = ::Take) : RoomEvents() {
     val take = intent(take)
     val write = intent(::Write)
+    val rest = intent(::Rest)
     val release = intent(::Release)
 }
 
@@ -198,6 +214,7 @@ open class TextLogic<S : TextState>(events: TextEvents = TextEvents()) : Logic<S
     init {
         on(events.take) { _, actor, take -> take.user = actor.id; take.client = actor.client; done }
         on(events.write) { _, _, _ -> done }
+        on(events.rest) { _, _, _ -> done }
         on(events.release) { _, _, _ -> done }
         on(events.leave) { state, actor, _ -> Emit(state.parts.filter { it.heldBy(actor) }.map { Release(it.id) }) }
     }

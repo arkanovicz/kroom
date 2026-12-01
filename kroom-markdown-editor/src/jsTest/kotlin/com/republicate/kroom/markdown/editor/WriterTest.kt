@@ -61,6 +61,7 @@ class WriterTest {
 
     private fun write(id: String, text: String, caret: Int = text.length) = "write ${Json.Object("id" to id, "text" to text, "caret" to caret)}"
     private fun take(payload: Json.Object) = "take $payload"
+    private fun rest(id: String) = "rest ${Json.Object("id" to id)}"
     private fun release(id: String) = "release ${Json.Object("id" to id)}"
 
     private fun tick(ms: Int = 0): Promise<Unit> = Promise { resolve, _ -> window.setTimeout({ resolve(Unit) }, ms) }
@@ -251,7 +252,7 @@ class WriterTest {
             { assertEquals(listOf(write("1", "abc")), desk.posted) })
     }
 
-    @Test fun aTabIdleLongerThanItsWaitReleasesAnInputRestartsTheWait(): Promise<Unit> {
+    @Test fun aTabIdleLongerThanItsWaitRestsAnInputRestartsTheWait(): Promise<Unit> {
         val desk = Desk(idle = 60)
         val area = desk.show("1", "abc")
         desk.writer.merged()
@@ -262,9 +263,101 @@ class WriterTest {
         }.then { tick(40) }.unsafeCast<Promise<Unit>>().then {
             assertEquals(listOf(write("1", "abc"), write("1", "abcd")), desk.posted)   // 80 ms since the merge, 40 since the input
         }.then { tick(50) }.unsafeCast<Promise<Unit>>().then {
-            assertEquals(release("1"), desk.posted.last())
+            assertEquals(rest("1"), desk.posted.last())
             assertEquals(3, desk.posted.size)
+            assertSame(area, document.activeElement)
         }
+    }
+
+    /** A desk whose part 1 says [value] and rests, the reply of the rest given. */
+    private fun rested(value: String, then: (Desk, HTMLTextAreaElement) -> Promise<Unit>): Promise<Unit> {
+        val desk = Desk(idle = 40)
+        val area = desk.region("1", "2", mine = "1", value = value)!!
+        desk.writer.merged()
+        return play({ desk.reply() }).then { tick(60) }.unsafeCast<Promise<Unit>>().then {
+            assertEquals(rest("1"), desk.posted.last())
+            desk.reply()
+        }.then { then(desk, area) }.unsafeCast<Promise<Unit>>()
+    }
+
+    @Test fun aPartThatRestedIsSaidAgainAtATouchThoughNothingMoved(): Promise<Unit> = rested("abc") { desk, area ->
+        play(
+            { desk.keyup(area) },
+            { assertEquals(listOf(write("1", "abc"), rest("1"), write("1", "abc")), desk.posted); desk.reply() })
+            .then { tick(60) }.unsafeCast<Promise<Unit>>()
+            .then { assertEquals(rest("1"), desk.posted.last()); assertEquals(4, desk.posted.size) }   // and rests again
+    }
+
+    @Test fun aPartThatRestedIsReleasedWithNothingMoreSaidAFocusGoneElsewhere(): Promise<Unit> = rested("abc") { desk, area ->
+        play(
+            { desk.button().focus(); desk.focusout(area) },
+            { assertEquals(listOf(write("1", "abc"), rest("1"), release("1")), desk.posted) })
+    }
+
+    @Test fun aRestIsNotAskedWhenTheHolderIsBackBeforeItLeaves(): Promise<Unit> {
+        val desk = Desk(idle = 40)
+        val area = desk.show("1", "abc")
+        desk.writer.merged()
+        return tick(60).then {
+            assertEquals(1, desk.posted.size)   // the first write's reply pending: the rest waits
+            desk.type(area, "abcd")
+            desk.reply()
+        }.then { tick() }.unsafeCast<Promise<Unit>>().then { desk.reply() }.then { tick() }.unsafeCast<Promise<Unit>>()
+            .then { assertEquals(listOf(write("1", "abc"), write("1", "abcd")), desk.posted) }
+    }
+
+    @Test fun aRestThatFailedIsAskedAgain(): Promise<Unit> {
+        val desk = Desk(idle = 40)
+        desk.show("1", "abc")
+        desk.writer.merged()
+        desk.reply()
+        return tick(60).then { assertEquals(rest("1"), desk.posted.last()); desk.refuse(js("({})")) }
+            .then { tick(60) }.unsafeCast<Promise<Unit>>()
+            .then { assertEquals(listOf(write("1", "abc"), rest("1"), rest("1")), desk.posted) }
+    }
+
+    @Test fun aPartTakenWhileItsHolderIsInItHasTheFocusAndAKeyMakesItGlow(): Promise<Unit> = rested("abc") { desk, _ ->
+        play({
+            desk.region("1", "2")
+            desk.part("1").setAttribute("data-holder", "Bob")
+            desk.writer.merged()
+            assertSame(desk.part("1"), document.activeElement)
+            assertFalse(desk.part("1").hasAttribute("data-kroom-refused"), "nothing was asked yet")
+            assertTrue(desk.writer.typed())
+            assertTrue(desk.part("1").hasAttribute("data-kroom-refused"))
+        }, { assertEquals(2, desk.posted.size) })
+    }
+
+    @Test fun aPartGivenBackOrTakenTheFocusElsewhereMovesNoFocus(): Promise<Unit> = rested("abc") { desk, _ ->
+        play({
+            val button = desk.button().also { it.focus() }
+            desk.region("1", "2")
+            desk.part("1").setAttribute("data-holder", "Bob")
+            desk.writer.merged()
+            assertSame(button, document.activeElement)
+        })
+    }
+
+    @Test fun aParagraphBegunAsThePartIsTakenIsNotBorn(): Promise<Unit> = rested("First.\n") { desk, area ->
+        play(
+            { desk.type(area, "First.\n\n", "insertLineBreak") },
+            {
+                assertEquals(write("1", "First.", 6), desk.posted.last())
+                desk.refuse(js("({data: {reason: 'not_held'}})"))          // someone took it: the reply comes before the frame
+            },
+            { assertEquals(write("1", "First.\n\n"), desk.posted.last()); desk.refuse(js("({data: {reason: 'not_held'}})")) },
+            { assertTrue(desk.posted.none { it.startsWith("take") }, desk.posted.toString()) })
+    }
+
+    @Test fun aWriteThatFailedIsSaidAgainBeforeTheRelease(): Promise<Unit> {
+        val desk = Desk()
+        desk.show("1", "abc")
+        desk.writer.merged()
+        return play(
+            { desk.refuse(js("({})")) },
+            { desk.writer.leave() },
+            { assertEquals(write("1", "abc"), desk.posted.last()); assertEquals(2, desk.posted.size); desk.reply() },
+            { assertEquals(release("1"), desk.posted.last()) })
     }
 
     @Test fun aTextareaGoneAfterAMergeIsHeardNoMoreAndANewOneIsAdopted(): Promise<Unit> {
@@ -420,6 +513,49 @@ class WriterTest {
                 assertTrue(desk.writer.move(up = false, page = true))     // from a part shown, a page key moves on
                 assertEquals(takes("2"), desk.posted.last())
             })
+    }
+
+    @Test fun anIdlePartIsPassedOverByTheKeysAndTakenByEnter(): Promise<Unit> {
+        val desk = Desk()
+        desk.region("1", "2", "3", mine = "2", value = "Two")
+        for (attribute in listOf("data-holder", "data-idle")) desk.part("1").setAttribute(attribute, "Bob")
+        desk.writer.merged()
+        return play(
+            { desk.reply() },
+            {
+                assertFalse(desk.writer.enter(), "in the part held, a line break")
+                assertTrue(desk.writer.move(up = true, page = true))        // the caret to the start first
+                assertTrue(desk.writer.move(up = true, page = true))
+                assertSame(desk.part("1"), document.activeElement)
+                assertFalse(desk.part("1").hasAttribute("data-kroom-refused"))
+                assertTrue(desk.posted.none { it.startsWith("take") }, "not taken in passing")
+            },
+            { desk.reply() },
+            {
+                assertEquals(release("2"), desk.posted.last())
+                desk.area().outerHTML = """<p tabindex="-1" data-kroom-ids="2">Two</p>"""
+                desk.writer.merged()
+                desk.reply()
+            },
+            {
+                assertSame(desk.part("1"), document.activeElement)
+                assertTrue(desk.writer.enter())
+                assertEquals(takes("1"), desk.posted.last())
+                desk.refuse(js("({data: {reason: 'held'}})"))               // its holder is back
+            },
+            {
+                assertTrue(desk.part("1").hasAttribute("data-kroom-refused"))
+                desk.part("3").focus()
+                assertFalse(desk.writer.enter(), "a free part is not Enter's")
+            })
+    }
+
+    @Test fun aClickOnAnIdlePartIsTheRegionsTakeNotAGlow() {
+        val desk = Desk()
+        desk.region("1")
+        for (attribute in listOf("data-holder", "data-idle")) desk.part("1").setAttribute(attribute, "Bob")
+        desk.part("1").click()
+        assertFalse(desk.part("1").hasAttribute("data-kroom-refused"))
     }
 
     @Test fun aCharacterTypedOnAPartSomeoneElseHoldsMakesItGlowAndIsTheWritersOnlyThere() {

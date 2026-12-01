@@ -29,6 +29,11 @@
 }
 .kroom-text > p.held > i { display: inline-block; width: 0; height: 1.1em; margin: 0 -1px; vertical-align: text-bottom; border-left: 2px solid var(--pico-primary, #06c); animation: kroom-caret 1s steps(2) infinite; }
 @keyframes kroom-caret { 50% { opacity: 0; } }
+/* idle: theirs still, and anyone's to take */
+.kroom-text > p.held[data-idle] { cursor: text; }
+.kroom-text > p.held[data-idle]::after { opacity: .45; }
+.kroom-text > p.held[data-idle] > i { animation: none; }
+.kroom-text > p.held[data-idle]:focus { border-color: var(--pico-primary, #06c); }
 
 /* a key refused on a part someone else holds (reached, or a character typed on it): its border glows red a moment */
 .kroom-text > p[data-kroom-refused] { animation: kroom-glow .2s ease-out; }
