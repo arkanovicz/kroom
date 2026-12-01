@@ -73,7 +73,7 @@ class Scratchpad(text: String = "") : Plugin {
                 """<section class="kroom-editor" data-room="$ROOM" data-preview="/api/scratchpad/html">""" +
                     """<nav class="kroom-editor-bar"><button type="button" class="kroom-editor-preview-toggle outline secondary" aria-pressed="false">Preview</button></nav>""" +
                     """<div class="kroom-editor-panes">""" +
-                    """<div class="kroom-text"></div>""" +
+                    """<div class="kroom-text" data-placeholder="Click here to write."></div>""" +
                     """<article class="kroom-editor-preview" hidden></article>""" +
                     """</div></section>""" +
                     """<div id="messages" hidden><span data-kroom-msg="take:spectator">Log in to write.</span></div>"""

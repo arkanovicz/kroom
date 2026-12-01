@@ -21,14 +21,14 @@ Its state gives the text back (`state.text`). Storing it is up to you, in the ro
     <button type="button" class="kroom-editor-preview-toggle">Preview</button>
   </nav>
   <div class="kroom-editor-panes">
-    <div class="kroom-text"></div>
+    <div class="kroom-text" data-placeholder="Write your text here"></div>
     <article class="kroom-editor-preview" hidden></article>
   </div>
 </section>
 ```
 
-Only `.kroom-text` is required. `data-preview` is an address of yours that answers the text as html. The tags, in this
-order, come from [kroom-webapp-assets](../kroom-webapp-assets/README.md):
+Only `.kroom-text` is required. `data-placeholder` shows while the text is empty. `data-preview` is an address of yours
+that answers the text as html. The tags, in this order, come from [kroom-webapp-assets](../kroom-webapp-assets/README.md):
 
 ```kotlin
 fun tags() = listOf(
