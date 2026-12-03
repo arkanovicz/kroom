@@ -56,6 +56,27 @@ function page(preset = '') {
     apply('numbers');
     check('and uncounts', textarea.value, 'a\nb\nc');
 
+    select('un\ntitre\nici', 5);
+    apply('heading');
+    check('a heading starts at the second level, the caret where it was', [textarea.value, textarea.selectionStart], ['un\n## titre\nici', 8]);
+    apply('heading');
+    check('again, one level deeper', [textarea.value, textarea.selectionStart], ['un\n### titre\nici', 9]);
+    apply('heading');
+    check('again, plain text', [textarea.value, textarea.selectionStart], ['un\ntitre\nici', 5]);
+    select('# titre', 7);
+    apply('heading');
+    check('a first level typed by hand goes to the second', textarea.value, '## titre');
+    select('#### titre', 10);
+    apply('heading');
+    check('a level deeper than the button writes goes back to plain text', textarea.value, 'titre');
+    select('### a\nb\n## c', 0, 13);
+    apply('heading');
+    check('several lines follow the first', textarea.value, 'a\nb\nc');
+    select('#hashtag', 8);
+    apply('heading');
+    check('a # without a space is text', textarea.value, '## #hashtag');
+    check('the icon is an H without a digit', md.icons.heading, 'M7 5v14M17 5v14M7 12h10');
+
     select('voir https://kroom.org', 5, 22);
     apply('link');
     check('a selected address becomes the link, its text selected', [textarea.value, selected()],

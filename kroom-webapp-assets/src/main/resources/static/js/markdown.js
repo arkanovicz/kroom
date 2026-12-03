@@ -40,7 +40,7 @@
     const icons = {
         bold: 'M7 5h5.5a3.5 3.5 0 0 1 0 7H7zM7 12h6.5a3.5 3.5 0 0 1 0 7H7z',
         italic: 'M11 5h7M6 19h7M14.5 5l-5 14',
-        heading: 'M4 5v14M14 5v14M4 12h10M18 14l2-1.5V19',
+        heading: 'M7 5v14M17 5v14M7 12h10',
         link: 'M10 14a4 4 0 0 0 5.66 0l3.17-3.17a4 4 0 0 0-5.66-5.66L12 6.34M14 10a4 4 0 0 0-5.66 0l-3.17 3.17a4 4 0 0 0 5.66 5.66L12 17.66',
         bullets: 'M5 6.5h.01M5 12h.01M5 17.5h.01M10 6.5h10M10 12h10M10 17.5h10',
         numbers: 'M4 5.5l1.5-1V10M4 14.8a1.5 1.5 0 0 1 3 .2c0 1.3-3 2.4-3 4.5h3M11 7h9M11 12h9M11 17h9',
@@ -87,20 +87,38 @@
         replace(textarea, s, e, mark + inner + close, mark.length, mark.length + inner.length);
     }
 
-    /** A prefix on every line the selection touches — or off them all, when they all have it. The selection stays on the text. */
-    function prefix(textarea, marker) {
+    /** Rewrites the lines the selection touches: [rewrite] is given them and answers them. The selection stays on the text. */
+    function lines(textarea, rewrite) {
         const { value, selectionStart: s, selectionEnd: e } = textarea;
         const start = s > 0 ? value.lastIndexOf('\n', s - 1) + 1 : 0;
         const found = value.indexOf('\n', e > s && value[e - 1] === '\n' ? e - 1 : e);
         const end = found < 0 ? value.length : found;
-        const lines = value.slice(start, end).split('\n');
-        const pattern = typeof marker === 'string' ? new RegExp('^' + marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) : marker.pattern;
-        const on = lines.every(line => pattern.test(line));
-        const text = lines.map((line, i) => on ? line.replace(pattern, '')
-            : (typeof marker === 'string' ? marker : marker.make(i)) + line).join('\n');
-        const first = text.split('\n')[0].length - lines[0].length;   // what the first line gained or lost
+        const before = value.slice(start, end).split('\n');
+        const after = rewrite(before);
+        const text = after.join('\n');
+        const first = after[0].length - before[0].length;   // what the first line gained or lost
         const selStart = Math.max(0, s - start + first);
         replace(textarea, start, end, text, selStart, Math.max(selStart, e - start + text.length - (end - start)));
+    }
+
+    /** A prefix on every line the selection touches — or off them all, when they all have it. */
+    function prefix(textarea, marker) {
+        const pattern = typeof marker === 'string' ? new RegExp('^' + marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) : marker.pattern;
+        lines(textarea, all => {
+            const on = all.every(line => pattern.test(line));
+            return all.map((line, i) => on ? line.replace(pattern, '')
+                : (typeof marker === 'string' ? marker : marker.make(i)) + line);
+        });
+    }
+
+    /** One step on: plain text, `## `, `### `, plain text. The first line decides, the others follow. */
+    function heading(textarea) {
+        const marked = /^(#{1,6}) +/;
+        lines(textarea, all => {
+            const level = marked.exec(all[0])?.[1].length ?? 0;
+            const marker = level < 2 ? '## ' : level === 2 ? '### ' : '';
+            return all.map(line => marker + line.replace(marked, ''));
+        });
     }
 
     function link(textarea, words = strings) {
@@ -124,7 +142,7 @@
     const formats = [
         { name: 'bold', key: 'b', apply: (ta, words = strings) => wrap(ta, '**', words.boldText) },
         { name: 'italic', key: 'i', apply: (ta, words = strings) => wrap(ta, '_', words.italicText) },
-        { name: 'heading', apply: ta => prefix(ta, '## ') },
+        { name: 'heading', apply: heading },
         { name: 'link', key: 'k', apply: link },
         { name: 'bullets', apply: ta => prefix(ta, '- ') },
         { name: 'numbers', apply: ta => prefix(ta, { pattern: /^\d+\. /, make: i => `${i + 1}. ` }) },
@@ -171,5 +189,5 @@
         return () => offs.forEach(off => off());
     }
 
-    window.kroomMarkdown = { formats, replace, wrap, prefix, link, code, toolbar, keys, strings, stock: STOCK, language, icons, icon };
+    window.kroomMarkdown = { formats, replace, wrap, prefix, heading, link, code, toolbar, keys, strings, stock: STOCK, language, icons, icon };
 })();
